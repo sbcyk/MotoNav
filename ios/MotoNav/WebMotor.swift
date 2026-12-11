@@ -2,6 +2,7 @@ import SwiftUI
 import WebKit
 import CoreLocation
 import ObjectiveC
+import UIKit
 
 struct MotorPoint: Codable, Sendable { let lat: Double; let lng: Double; var name = ""; var id = "" }
 struct MotorRequest: Codable, Sendable {
@@ -367,24 +368,46 @@ final class WebMotorSession: ObservableObject {
 
 struct MotorMap:UIViewRepresentable {
     let route:MotorRoute;let position:MotorPoint?;let overview:Bool
-    final class Coordinator {
+    /// 用户手动拖过地图：true 时停在自由查看，下一次定位不再把地图抢回当前位置。 // v1.6
+    @Binding var browsing:Bool
+    final class Coordinator:NSObject,UIGestureRecognizerDelegate {
         let delegate=RouteMapDelegate()
         var routeID:UUID?
         var overview:Bool?
+        var browsing:Bool?
         var position:MotorPoint?
         var positionPin:MAPointAnnotation?
         var line:MAPolyline?
+        var onBrowse:()->Void={}
+        /// 和地图自带手势同时识别：只旁听用户拖动，不拦截地图自己的移动和缩放。
+        func gestureRecognizer(_ gestureRecognizer:UIGestureRecognizer,shouldRecognizeSimultaneouslyWith other:UIGestureRecognizer)->Bool{true}
+        @objc func handlePan(_ gesture:UIPanGestureRecognizer){
+            // 双指是缩放，不算「手动拖动」，否则放大一下地图就再也不跟车了
+            guard gesture.state == .began, gesture.numberOfTouches == 1 else{return}
+            onBrowse()
+        }
     }
     func makeCoordinator()->Coordinator{Coordinator()}
     func makeUIView(context:Context)->MAMapView{
         let map=MAMapView(frame:.zero)
         map.mapType=Settings.shared.paletteNight ? .standardNight:.standard
-        map.delegate=context.coordinator.delegate.asDelegate;map.showsCompass=false;return map
+        map.delegate=context.coordinator.delegate.asDelegate;map.showsCompass=false
+        let pan=UIPanGestureRecognizer(target:context.coordinator,action:#selector(Coordinator.handlePan(_:)))
+        pan.delegate=context.coordinator
+        pan.cancelsTouchesInView=false
+        map.addGestureRecognizer(pan)
+        return map
     }
     func updateUIView(_ map:MAMapView,context:Context){
         let c=context.coordinator
         let type:MAMapType=Settings.shared.paletteNight ? .standardNight:.standard
         if map.mapType != type{map.mapType=type}
+        // 全览时地图本来就不跟车，拖动不算「自由查看」，否则按钮会多出一个没用的「回到跟随」
+        let browse=$browsing
+        let overviewNow=overview
+        c.onBrowse={ if !overviewNow { browse.wrappedValue = true } }
+        let browsingChanged=c.browsing != browsing
+        c.browsing=browsing
         let routeChanged=c.routeID != route.id
         if routeChanged{
             c.routeID=route.id;c.position=nil;c.positionPin=nil
@@ -409,9 +432,10 @@ struct MotorMap:UIViewRepresentable {
                 if c.positionPin==nil{let pin=MAPointAnnotation();pin.title="当前位置";c.positionPin=pin;map.addAnnotation(pin)}
                 c.positionPin?.coordinate=CLLocationCoordinate2D(latitude:p.lat,longitude:p.lng)
             }
-            if !overview,(changed || routeChanged || c.overview != overview){
+            // 自由查看中只更新定位点，不动镜头；点「回到跟随」那一帧才重新居中
+            if !overview,!browsing,(changed || routeChanged || c.overview != overview || browsingChanged){
                 map.setCenter(CLLocationCoordinate2D(latitude:p.lat,longitude:p.lng),animated:false)
-                if routeChanged || c.overview != overview{map.setZoomLevel(17,animated:false)}
+                if routeChanged || c.overview != overview || browsingChanged{map.setZoomLevel(17,animated:false)}
             }
         }
         c.overview=overview
@@ -490,11 +514,16 @@ struct MotorRoutesMap:UIViewRepresentable{
     let selected:Int
     @ObservedObject var model:RouteMapPreviewModel
     var interactive=false
+    /// 内嵌预览不让拖动（会和页面滚动抢手势），点一下直接进全屏。 // v1.6
+    var onTap:()->Void={}
 
-    final class Coordinator{
+    final class Coordinator:NSObject,UIGestureRecognizerDelegate{
         let delegate=RouteMapDelegate()
         var fullKey=""
         var routeKey=""
+        var onTap:()->Void={}
+        func gestureRecognizer(_ gestureRecognizer:UIGestureRecognizer,shouldRecognizeSimultaneouslyWith other:UIGestureRecognizer)->Bool{true}
+        @objc func handleTap(_ gesture:UITapGestureRecognizer){ onTap() }
     }
 
     private var fitPadding:UIEdgeInsets {
@@ -516,6 +545,12 @@ struct MotorRoutesMap:UIViewRepresentable{
         map.isZoomEnabled=true
         map.isRotateEnabled=false
         map.isRotateCameraEnabled=false
+        if !interactive {
+            let tap=UITapGestureRecognizer(target:context.coordinator,action:#selector(Coordinator.handleTap(_:)))
+            tap.delegate=context.coordinator
+            tap.cancelsTouchesInView=false
+            map.addGestureRecognizer(tap)
+        }
         model.edgePadding = fitPadding
         let previewModel=model
         map.onLayout={ [weak previewModel] size in
@@ -528,6 +563,7 @@ struct MotorRoutesMap:UIViewRepresentable{
 
     func updateUIView(_ map:MAMapView,context:Context){
         let c=context.coordinator
+        c.onTap=onTap
         let type:MAMapType=Settings.shared.paletteNight ? .standardNight:.standard
         if map.mapType != type{map.mapType=type}
         if let preview=map as? RoutePreviewMapView{

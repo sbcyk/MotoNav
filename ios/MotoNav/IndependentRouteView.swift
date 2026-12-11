@@ -215,7 +215,7 @@ struct IndependentPlannerView:View {
                         .background(Circle().fill(AppTheme.secondaryFill.opacity(0.8)))
                         .contentShape(Circle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableButtonStyle())
                 .accessibilityLabel("返回首页")
                 VStack(alignment:.leading,spacing:2){
                     Text("路线规划").font(.caption.weight(.semibold)).foregroundColor(AppTheme.sub)
@@ -276,7 +276,7 @@ struct IndependentPlannerView:View {
             }
             .padding(.vertical,4)
             .contentShape(Rectangle())
-        }.buttonStyle(.plain)
+        }.buttonStyle(PressableButtonStyle())
     }
     /// 途经 / 收藏 / 历史：一行小胶囊，窄屏可以横着推。
     /// 高德登录入口不再放在这里：搜索和规划走自己的 Key，只有导入分享路线遇到网页验证时才需要登录。
@@ -347,7 +347,7 @@ struct IndependentPlannerView:View {
     private func routeSection(_ route:MotorRoute)->some View {
         VStack(alignment:.leading,spacing:12){
             ZStack(alignment:.topTrailing) {
-                MotorRoutesMap(routes:model.routes,selected:model.selected,model:previewMap)
+                MotorRoutesMap(routes:model.routes,selected:model.selected,model:previewMap){showMapFullscreen=true}
                     .frame(height:300)
                     .clipShape(RoundedRectangle(cornerRadius:22,style:.continuous))
                     .overlay(alignment:.topLeading){
@@ -361,6 +361,7 @@ struct IndependentPlannerView:View {
                     .overlay(RoundedRectangle(cornerRadius:22,style:.continuous).strokeBorder(AppTheme.stroke.opacity(0.28),lineWidth:1))
                     .accessibilityElement(children:.ignore)
                     .accessibilityLabel("路线预览，共 \(model.routes.count) 条方案，可缩放")
+                    .accessibilityAction(named:"打开全屏地图"){showMapFullscreen=true}
 
                 VStack(spacing:8){
                     MapControlButton(icon:"plus",label:"放大"){previewMap.zoom(1)}
@@ -370,7 +371,7 @@ struct IndependentPlannerView:View {
                 }
                 .padding(12)
             }
-            Text("双指缩放，或用右侧按钮调整；全屏后可以拖动查看。")
+            Text("双指缩放，或用右侧按钮调整；点一下地图进全屏，全屏后可以拖动查看。")
                 .font(.caption2).foregroundColor(AppTheme.sub)
                 .padding(.leading,2)
             VStack(spacing:8){
@@ -425,7 +426,7 @@ struct IndependentPlannerView:View {
                     .padding(.leading,8)
             }
             .contentShape(RoundedRectangle(cornerRadius:16,style:.continuous))
-        }.buttonStyle(.plain)
+        }.buttonStyle(PressableButtonStyle())
         .accessibilityLabel("\(NaviBridge.durText(route.seconds))，\(detail)")
         .accessibilityAddTraits(on ? [.isSelected] : [])
     }
@@ -547,7 +548,7 @@ struct RouteMapFullscreen: View {
                                 .overlay(Capsule().strokeBorder(selected == index ? AppTheme.accent.opacity(0.5) : .clear, lineWidth: 1))
                                 .contentShape(Capsule())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(PressableButtonStyle())
                         }
                     }
                     .padding(.horizontal, 16)
@@ -576,9 +577,11 @@ struct IndependentNavigationView: View {
     @ObservedObject var metadata=WebRouteMetadata.shared
     @Environment(\.dismiss) private var dismiss
     @State private var confirmExit=false
+    /// 手动拖过地图：停在自由查看，点「回到跟随」才重新跟车 // v1.6
+    @State private var browsing=false
     var body: some View {
         ZStack(alignment:.top){
-            if let route=guide.route {MotorMap(route:route,position:guide.position,overview:guide.overview).ignoresSafeArea()}
+            if let route=guide.route {MotorMap(route:route,position:guide.position,overview:guide.overview,browsing:$browsing).ignoresSafeArea()}
             VStack(spacing:12){
                 HStack(alignment:.center,spacing:18){
                     Image(systemName:arrow).font(.system(size:48,weight:.bold)).foregroundColor(ContentView.pink).frame(width:58)
@@ -596,7 +599,10 @@ struct IndependentNavigationView: View {
                         VStack(alignment:.trailing){Text("剩余 \(NaviBridge.distText(guide.remaining))").bold();Text("约 \(NaviBridge.durText(guide.remainingSeconds))").font(.footnote)}
                     }
                     HStack(spacing: 8){
-                        GlassChip(title:guide.overview ? "跟随" : "全览",icon:guide.overview ? "location.fill" : "map",compact:true){guide.overview.toggle()}
+                        GlassChip(title:browsing ? "回到跟随" : (guide.overview ? "跟随" : "全览"),
+                                  icon:browsing ? "location.fill" : (guide.overview ? "location.fill" : "map"),compact:true){
+                            if browsing { browsing = false } else { guide.overview.toggle() }
+                        }
                             .frame(maxWidth:.infinity)
                         GlassChip(title:settings.voiceMuted ? "取消静音" : "静音",icon:settings.voiceMuted ? "speaker.slash" : "speaker.wave.2",compact:true){settings.voiceMuted.toggle();if settings.voiceMuted{Speech.shared.stopNow()}}
                             .frame(maxWidth:.infinity)
@@ -615,6 +621,9 @@ struct IndependentNavigationView: View {
             }
         }.foregroundColor(AppTheme.text).tint(ContentView.pink)
         .alert("结束导航？",isPresented:$confirmExit){Button("结束",role:.destructive){guide.stop();guide.arrived=false;dismiss()};Button("继续导航",role:.cancel){}}
+        // 切全览 / 换路线都重新跟车，别把上一段的自由查看带过来 // v1.6
+        .onChange(of: guide.overview) { _ in browsing = false }
+        .onChange(of: guide.route?.id) { _ in browsing = false }
     }
     private var navigationNotice:String {
         if guide.status.contains("重算失败") {return "重新规划暂未完成，将保留当前路线"}

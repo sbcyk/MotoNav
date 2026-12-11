@@ -67,7 +67,7 @@ private struct PlacePickerContent: View {
                                 .frame(width: 44, height: 44)
                                 .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PressableButtonStyle())
                         .accessibilityLabel("清空搜索")
                     }
                 }
@@ -210,7 +210,7 @@ private struct PlacePickerContent: View {
                 .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableButtonStyle())
 
             Button {
                 toggleFavorite(place)
@@ -221,7 +221,7 @@ private struct PlacePickerContent: View {
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableButtonStyle())
             .accessibilityLabel(saved ? "取消收藏\(place.name)" : "收藏\(place.name)")
         }
         .padding(.leading, 12)
@@ -401,7 +401,7 @@ struct RouteWaypointEditor: View {
                 .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableButtonStyle())
 
             Menu {
                 Button { move(item.id, -1) } label: { Label("上移", systemImage: "arrow.up") }
@@ -443,7 +443,7 @@ struct RouteWaypointEditor: View {
                                   style: StrokeStyle(lineWidth: 1.5, dash: [6, 4])))
                 .contentShape(RoundedRectangle(cornerRadius: 16))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableButtonStyle())
     }
 
     private func move(_ id: UUID, _ delta: Int) {
@@ -533,7 +533,7 @@ struct MotorHistoryView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableButtonStyle())
 
             Menu {
                 Button(role: .destructive) { history.remove(entry.id) } label: {

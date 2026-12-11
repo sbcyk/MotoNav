@@ -4,7 +4,7 @@ import UIKit
 
 /// 版本：跟随 App 版本（见 Config.swift）
 ///
-/// 主界面：圆屏连接状态、搜索目的地 / 导入高德分享路线、选路线、开始导航、巡航、屏幕显示 / 屏幕设置、密钥设置
+/// 主界面：圆屏连接状态、搜索目的地 / 导入高德分享路线、选路线、开始导航、巡航、导航与地图 / 圆屏与音乐、密钥设置
 /// 三栏：导航（含轨迹概览）/ 设备 / 我的。
 struct ContentView: View {
     @ObservedObject var ble = BleLink.shared
@@ -28,6 +28,9 @@ struct ContentView: View {
     @State private var showFavorites = false
     @State private var showScreens=false
     @State private var confirmForgetPhones=false
+    @State private var forgetToast=""                 // v1.6 清除其他手机的结果提示
+    @State private var forgetToastIcon="checkmark.circle.fill"
+    @State private var forgetToastToken=UUID()
     @State private var showMapReport=false
     @AppStorage("voice_rate") private var voiceRate = Double(AVSpeechUtteranceDefaultSpeechRate)
     @AppStorage("voice_pitch") private var voicePitch = 1.0
@@ -85,7 +88,7 @@ struct ContentView: View {
         .sheet(isPresented:$showScreens) { screenPicker }
         .sheet(isPresented:$showMapReport){MapSampleReportView()}
         .confirmationDialog("清除其他手机的配对？",isPresented:$confirmForgetPhones,titleVisibility:.visible) {
-            Button("清除其他手机",role:.destructive){ble.forgetOtherPhones()}
+            Button("清除其他手机",role:.destructive){forgetOtherPhones()}
             Button("取消",role:.cancel){}
         } message: {Text("这台手机保留配对；其他手机以后要重新配对才能连上导航屏。")}
         .fullScreenCover(isPresented: $showNavi) { NaviScreen() }
@@ -101,6 +104,17 @@ struct ContentView: View {
         .overlay(alignment: .top) {
             if connectAnim.showReconnectBanner {
                 ReconnectBanner().transition(.opacity).zIndex(40)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            // 清除其他手机的结果：确认框一关就没人告诉用户成没成，这里补一句 // v1.6
+            if !forgetToast.isEmpty {
+                ToastBanner(text: forgetToast, icon: forgetToastIcon)
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, 108)
+                    // 和别处的提示一样从底部滑进来；开了「减弱动态效果」只淡入
+                    .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                    .zIndex(45)
             }
         }
         .overlay {
@@ -224,7 +238,7 @@ struct ContentView: View {
                                 .background(RoundedRectangle(cornerRadius: 16).fill(AppTheme.card))
                                 .contentShape(RoundedRectangle(cornerRadius: 16))
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(PressableButtonStyle())
                         }
                     }
                 }
@@ -362,10 +376,10 @@ struct ContentView: View {
 
     private var deviceTabContent: some View {
         VStack(alignment: .leading, spacing: 14) {
-            sectionTitle("设备", subtitle: "圆屏的连接、电量与屏幕设置")
+            sectionTitle("设备", subtitle: "圆屏的连接、电量与显示设置")
             DeviceConnectionCard(
-                displayDestination: { secondaryPage(title: "屏幕显示") { displayCard } },
-                systemDestination: { secondaryPage(title: "屏幕设置") { settingsCard } }
+                displayDestination: { secondaryPage(title: "导航与地图") { displayCard } },
+                systemDestination: { secondaryPage(title: "圆屏与音乐") { settingsCard } }
             )
             deviceManagementCard
         }
@@ -463,7 +477,7 @@ struct ContentView: View {
                 .frame(minHeight: 44)
                 .background(Capsule().fill(AppTheme.secondaryFill.opacity(0.72)))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableButtonStyle())
             .accessibilityLabel(ble.isReady
                 ? "圆屏已连接" + (ble.screenBattery.map { "，电量 \($0)%" + (ble.screenCharging ? "，充电中" : "") } ?? "") + "，查看设备"
                 : "圆屏未连接，查看设备")
@@ -478,7 +492,7 @@ struct ContentView: View {
                 Text("跟随系统").tag(0); Text("浅色").tag(1); Text("深色").tag(2)
             }
             .pickerStyle(.segmented)
-            Text("跟随系统时，界面随手机的深色模式自动切换浅色 / 深色；也可以一直用浅色或深色。圆屏小地图的昼夜由「设备 → 屏幕显示 → 夜间与弯道」控制。")
+            Text("跟随系统时，界面随手机的深色模式自动切换浅色 / 深色；也可以一直用浅色或深色。圆屏小地图的昼夜由「设备 → 导航与地图 → 夜间与弯道」控制。")
                 .font(.caption2).foregroundColor(AppTheme.sub)
         }
     }
@@ -492,6 +506,25 @@ struct ContentView: View {
             deviceActionRow(icon: "iphone.slash", title: "清除其他手机",
                             detail: "其他手机需重新配对",
                             destructive: true, enabled: ble.isReady && ble.verified) { confirmForgetPhones = true }
+        }
+    }
+
+    /// 清除其他手机：只等蓝牙写入结果。圆屏没有回执，所以不说「已清除」，只说「已发送」。 // v1.6
+    private func forgetOtherPhones() {
+        ble.forgetOtherPhones(completion: { ok in
+            showForgetToast(ok ? "已发送清除指令，其他手机需重新配对"
+                               : "发送失败，请确认圆屏已连接",
+                            icon: ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+        })
+    }
+
+    private func showForgetToast(_ text: String, icon: String) {
+        forgetToastIcon = icon
+        withAnimation(.easeOut(duration: 0.18)) { forgetToast = text }
+        let token = UUID(); forgetToastToken = token
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.4) {
+            guard forgetToastToken == token else { return }
+            withAnimation(.easeIn(duration: 0.2)) { forgetToast = "" }
         }
     }
 
@@ -516,7 +549,7 @@ struct ContentView: View {
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableButtonStyle())
         .disabled(!enabled)
         .opacity(enabled ? 1 : 0.4)
     }
@@ -576,7 +609,7 @@ struct ContentView: View {
                             .frame(minWidth: 44, minHeight: 44)   // 触控热区按规范给满，图标本身只有 16
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressableButtonStyle())
                     .accessibilityLabel("清空搜索")
                 }
             }
@@ -600,7 +633,7 @@ struct ContentView: View {
                     .frame(minHeight: 44)                 // 一行提示也是可点入口，热区按 44 来
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableButtonStyle())
             }
 
             // 快捷入口并排一行，不再用“文字链接 + 长段说明”堆在一起
@@ -685,7 +718,7 @@ struct ContentView: View {
                 VStack(spacing: 0) {
                     ForEach(Array(search.results.enumerated()), id: \.element.id) { idx, p in
                         Button { choose(p) } label: { searchPanelRow(p) }
-                            .buttonStyle(.plain)
+                            .buttonStyle(PressableButtonStyle())
                         if idx < search.results.count - 1 {
                             // 和行内图标右边对齐：行内边距 12 + 图标 26 + 间距 10
                             Divider().padding(.leading, 48).opacity(0.35)
@@ -748,7 +781,7 @@ struct ContentView: View {
             .background(RoundedRectangle(cornerRadius: 12).fill(AppTheme.sunken))
             .contentShape(RoundedRectangle(cornerRadius: 12))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableButtonStyle())
         .disabled(!enabled)
         .opacity(enabled ? 1 : 0.5)
     }
@@ -793,7 +826,7 @@ struct ContentView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                             .contentShape(RoundedRectangle(cornerRadius: 14))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressableButtonStyle())
                     HStack(spacing: 6) {
                         Text("最近一次").font(.caption.weight(.semibold)).foregroundColor(AppTheme.text)
                         Text("\(timeLabel(latest.started)) · \(NaviBridge.distText(Int(latest.meters))) · \(durationText(latest))")
@@ -825,7 +858,7 @@ struct ContentView: View {
                                     RideListRow(ride: ride)
                                         .padding(.vertical, 2)
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(PressableButtonStyle())
                                 if idx < min(earlier, cap) - 1 {
                                     Divider().padding(.leading, 76).opacity(0.3)
                                 }
@@ -960,7 +993,7 @@ struct ContentView: View {
     }
 
     // MARK: 圆屏设置
-    /// 屏幕设置按功能拆卡：开机动画 / 音乐与歌词 / 屏幕方向 / 屏幕亮度。
+    /// 圆屏与音乐按功能拆卡：开机动画 / 音乐与歌词 / 屏幕方向 / 屏幕亮度。
     private var settingsCard: some View {
         VStack(spacing: 16) {
             bootCard
@@ -1026,25 +1059,31 @@ struct ContentView: View {
                 HStack {
                     Text("白天").foregroundColor(AppTheme.text)
                     Slider(value: $settings.brightDay, in: 5...255, step: 5).tint(AppTheme.pink)
-                    Text("\(Int(settings.brightDay))").font(.caption).foregroundColor(AppTheme.sub).frame(width: 34)
+                        .accessibilityValue(Settings.brightnessPercent(settings.brightDay))
+                    Text(Settings.brightnessPercent(settings.brightDay))
+                        .font(.caption).foregroundColor(AppTheme.sub).frame(width: 40)
                 }
                 HStack {
                     Text("夜间").foregroundColor(AppTheme.text)
                     Slider(value: $settings.brightNight, in: 5...255, step: 5).tint(AppTheme.pink)
-                    Text("\(Int(settings.brightNight))").font(.caption).foregroundColor(AppTheme.sub).frame(width: 34)
+                        .accessibilityValue(Settings.brightnessPercent(settings.brightNight))
+                    Text(Settings.brightnessPercent(settings.brightNight))
+                        .font(.caption).foregroundColor(AppTheme.sub).frame(width: 40)
                 }
                 if !settings.brightDesc.isEmpty { Text(settings.brightDesc).font(.caption2).foregroundColor(AppTheme.sub) }
             } else {
                 HStack {
                     Text("亮度").foregroundColor(AppTheme.text)
                     Slider(value: $settings.brightness, in: 5...255, step: 5).tint(AppTheme.pink)
-                    Text("\(Int(settings.brightness))").font(.caption).foregroundColor(AppTheme.sub).frame(width: 34)
+                        .accessibilityValue(Settings.brightnessPercent(settings.brightness))
+                    Text(Settings.brightnessPercent(settings.brightness))
+                        .font(.caption).foregroundColor(AppTheme.sub).frame(width: 40)
                 }
             }
         }
     }
 
-    /// 屏幕显示按功能拆卡：导航信息 / 地图与路线 / 夜间与弯道。
+    /// 导航与地图按功能拆卡：导航信息 / 地图与路线 / 夜间与弯道。
     /// 主题包已经移到「我的 → 通用」，因为它同时改 App 强调色，不只是圆屏显示设置。
     private var displayCard: some View {
         VStack(spacing: 16) {
@@ -1234,6 +1273,7 @@ struct ContentView: View {
                         .font(.system(size: 20, weight: .semibold))
                         .foregroundColor(selected ? accent : AppTheme.sub)
                         .frame(width: 44, height: 28)
+                        .accessibilityHidden(true)      // 读屏只报下面的标题，不报图标名 // v1.6
                 }
                 Text(TabSpec.titles[i])
                     .font(.system(size: 11, weight: selected ? .semibold : .medium))
@@ -1244,7 +1284,9 @@ struct ContentView: View {
             .padding(.vertical, 2)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableButtonStyle())
+        // 自绘 Tab 没有系统选中态，读屏必须显式播报「已选中」 // v1.6
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     // MARK: 右侧竖栏（Duo 外屏：同系液态玻璃竖条）
@@ -1278,6 +1320,7 @@ struct ContentView: View {
                         .font(.system(size: 20, weight: .semibold))
                         .foregroundColor(selected ? accent : AppTheme.sub)
                         .frame(width: 46, height: 30)
+                        .accessibilityHidden(true)      // 读屏只报下面的标题，不报图标名 // v1.6
                 }
                 Text(TabSpec.titles[i])
                     .font(.system(size: 11, weight: selected ? .semibold : .medium))
@@ -1287,7 +1330,9 @@ struct ContentView: View {
             .frame(width: 58)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableButtonStyle())
+        // 自绘 Tab 没有系统选中态，读屏必须显式播报「已选中」 // v1.6
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
@@ -1389,7 +1434,7 @@ struct FavoritesSheet: View {
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableButtonStyle())
 
             Menu {
                 Button { beginEditing(place) } label: {
@@ -1426,7 +1471,7 @@ struct FavoritesSheet: View {
                 .background(Capsule().fill(active ? AppTheme.accent : AppTheme.accentSoft))
                 .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableButtonStyle())
     }
 
     private func tagBadge(_ tag: String) -> some View {
@@ -1488,7 +1533,7 @@ struct FavoritesSheet: View {
                                     .background(RoundedRectangle(cornerRadius: 12).fill(AppTheme.card))
                                     .contentShape(RoundedRectangle(cornerRadius: 12))
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(PressableButtonStyle())
                             }
                         }
                     }
@@ -1501,7 +1546,7 @@ struct FavoritesSheet: View {
                                 .font(.subheadline.weight(.semibold))
                                 .frame(maxWidth: .infinity, minHeight: 44)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PressableButtonStyle())
                         .foregroundColor(AppTheme.red)
                     }
                 }
@@ -1529,7 +1574,7 @@ struct FavoritesSheet: View {
                             .foregroundColor(AppTheme.sub)
                             .frame(maxWidth: .infinity, minHeight: 44)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressableButtonStyle())
                 }
             }
             .padding(16)
@@ -1564,7 +1609,7 @@ struct FavoritesSheet: View {
             .background(RoundedRectangle(cornerRadius: 14).fill(AppTheme.card))
             .contentShape(RoundedRectangle(cornerRadius: 14))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableButtonStyle())
     }
 
     private func distanceText(_ p: SearchService.Place) -> String? {

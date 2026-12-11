@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// 版本：跟随 App 版本（见 Config.swift）
 ///
@@ -200,9 +201,24 @@ struct GlassButton: View {
             .background(Capsule().fill(fill))
             .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableButtonStyle())
         .disabled(!enabled)
         .opacity(enabled ? 1 : 0.38)
+    }
+}
+
+// MARK: - 统一按压反馈
+
+/// 原来到处是 `.buttonStyle(.plain)`：点下去没有任何反馈，用户分不清是点到了还是没点到。
+/// 这个样式只补按压反馈，不改各处的底色和字色；系统开了「减弱动态效果」时只变淡、不缩放。 // v1.6
+struct PressableButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        // ButtonStyle 读不到环境值，直接问系统：这里每次按下都会重新求值，不会定死。
+        let reduceMotion = UIAccessibility.isReduceMotionEnabled
+        return configuration.label
+            .scaleEffect(reduceMotion ? 1 : (configuration.isPressed ? 0.97 : 1))
+            .opacity(configuration.isPressed ? 0.72 : 1)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
 
@@ -229,7 +245,7 @@ struct SheetHeader: View {
                     .background(Circle().fill(AppTheme.secondaryFill.opacity(0.8)))
                     .contentShape(Circle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableButtonStyle())
             .accessibilityLabel(back ? "返回" : "关闭")
 
             VStack(alignment: .leading, spacing: 2) {
@@ -258,7 +274,7 @@ struct SheetHeader: View {
                         .background(Capsule().fill(actionEnabled ? AppTheme.accentSoft : AppTheme.secondaryFill.opacity(0.6)))
                         .contentShape(Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableButtonStyle())
                 .disabled(!actionEnabled)
             }
         }
@@ -284,6 +300,9 @@ struct ToastBanner: View {
         .background(Capsule().fill(Color.black.opacity(0.82)))
         .shadow(color: .black.opacity(0.2), radius: 8, y: 4)
         .accessibilityElement(children: .combine)
+        // 提示是自己弹出来的，读屏用户不会主动去摸它，出现和换字时各播报一次。 // v1.6
+        .onAppear { UIAccessibility.post(notification: .announcement, argument: text) }
+        .onChange(of: text) { now in UIAccessibility.post(notification: .announcement, argument: now) }
     }
 }
 
@@ -306,7 +325,7 @@ struct MapControlButton: View {
                 .overlay(Circle().strokeBorder(AppTheme.stroke.opacity(0.25), lineWidth: 1))
                 .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableButtonStyle())
         .frame(minWidth: 44, minHeight: 44)
         .contentShape(Rectangle())
         .accessibilityLabel(label)
@@ -353,7 +372,7 @@ struct GlassChip: View {
             .background(Capsule().fill(chipFill))
             .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableButtonStyle())
         .disabled(!enabled)
         .opacity(enabled ? 1 : 0.38)
     }

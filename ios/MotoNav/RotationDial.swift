@@ -111,7 +111,7 @@ struct RotationDial: View {
                 .background(Capsule().fill(ContentView.bg))
                 .overlay(Capsule().stroke(ContentView.stroke, lineWidth: 1))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableButtonStyle())
     }
 }
 

@@ -62,7 +62,7 @@ struct SettingsHubList<Destination: View>: View {
                     .padding(.vertical, 14)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableButtonStyle())
                 if idx < SettingsHubItem.allCases.count - 1 {
                     Divider().padding(.leading, 56).opacity(0.35)
                 }

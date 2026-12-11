@@ -138,7 +138,7 @@ struct RideHistoryView:View {
                                 .background(RoundedRectangle(cornerRadius: 16).fill(AppTheme.card))
                                 .contentShape(RoundedRectangle(cornerRadius: 16))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PressableButtonStyle())
                     }
                     if recorder.rides.isEmpty && recorder.active == nil {
                         Label("真实导航或巡航开始时自动记录；模拟导航不记录。",

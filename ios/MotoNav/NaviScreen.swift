@@ -268,7 +268,7 @@ struct NaviScreen: View {
             .frame(maxWidth: .infinity, minHeight: 56)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableButtonStyle())
     }
 
     /// 长按 0.6 秒结束导航；进度条画在面板内部。

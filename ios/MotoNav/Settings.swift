@@ -227,6 +227,12 @@ final class Settings: ObservableObject {
     /// 现在该用的亮度
     var brightnessInUse: Int { brightAuto ? Int(isDayNow ? brightDay : brightNight) : Int(brightness) }
 
+    /// 圆屏亮度原始值（5…255）换成界面上的百分比，用户不用看原始刻度。 // v1.6
+    static func brightnessPercent(_ raw: Double) -> String {
+        let clamped = min(255, max(0, raw))
+        return "\(Int((clamped / 255 * 100).rounded()))%"
+    }
+
     private func sendBrightness() {
         brightTimer?.invalidate()                       // 拖滑块时别每一下都发
         brightTimer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: false) { [weak self] _ in
@@ -289,7 +295,7 @@ final class Settings: ObservableObject {
             BleLink.shared.send("#n,\(v)")
         }
         let lv = brightnessInUse
-        brightDesc = brightAuto ? "\(r.desc)，现在用\(r.day ? "白天" : "夜间")亮度 \(lv)" : ""
+        brightDesc = brightAuto ? "\(r.desc)，现在用\(r.day ? "白天" : "夜间")亮度 \(Self.brightnessPercent(Double(lv)))" : ""
         if lv != brightSent || force {
             brightSent = lv
             BleLink.shared.send("#b,\(lv)")

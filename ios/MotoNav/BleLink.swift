@@ -76,7 +76,12 @@ final class BleLink: NSObject, ObservableObject {
     private var lastImg: [Int: (w: Int, h: Int, data: Data)] = [:]
     private var imgId = [Int](repeating: 0, count: 13)
     private var phoneClock=PhoneClockSync()
-    private var clockWriteID=0
+    // 裸文字控制命令也走单条 ATT 队列：0 是校时，-1 是清除其他手机，负数不会和地图大块类型撞上。
+    private let CONTROL_CLOCK=0
+    private let CONTROL_UNPAIR=-1
+    private var controlWriteID=0
+    private struct ControlWrite { let type:Int; let completion:(Bool)->Void }
+    private var controlWrites:[Int:ControlWrite]=[:]     // 按写入编号记账：旧命令完成时不能替新命令报成功
     private var clockObserver:NSObjectProtocol?
     private var heartbeat: Timer?
     private var lastWriteAt = Date.distantPast
@@ -150,9 +155,9 @@ final class BleLink: NSObject, ObservableObject {
         UserDefaults.standard.set(id.uuidString,forKey:"ble_peripheral")
         attach(chosen)
     }
-    func forgetOtherPhones() {
-        guard isReady,verified else{return}
-        sendOnce("#UNPAIR")
+    func forgetOtherPhones(completion:((Bool)->Void)?=nil) {
+        guard isReady,verified else{completion?(false);return}
+        sendControl(CONTROL_UNPAIR,"#UNPAIR",completion:completion)
     }
 
     func connect() {
@@ -184,6 +189,7 @@ final class BleLink: NSObject, ObservableObject {
 
     private func attach(_ p: CBPeripheral) {
         isReady = false; txNotifyReady = false
+        failControlWrites()
         screenName=p.name ?? "MotoNav";screenBattery=nil;screenCharging=false
         batteryProbe.reset()
         buildingsSupported = false
@@ -241,23 +247,57 @@ final class BleLink: NSObject, ObservableObject {
         return min(min(p.maximumWriteValueLength(for: .withoutResponse), response), MAX_WRITE)
     }
 
-    func syncPhoneClock(force:Bool=false) {
-        guard isReady,verified else{return}
+    func syncPhoneClock(force:Bool=false,completion:((Bool)->Void)?=nil) {
+        guard isReady,verified else{completion?(false);return}
+        // 后台校时先让一让：排队中还有等着给界面回话的命令时，这次不生成消息，免得白丢一次同步
+        if completion == nil, hasQueuedControl(CONTROL_CLOCK) {return}
         let now=Date()
-        if let message=phoneClock.message(wall:now.timeIntervalSince1970,uptime:ProcessInfo.processInfo.systemUptime,
-            offset:TimeZone.current.secondsFromGMT(for:now),force:force){sendClock(message)}
+        guard let message=phoneClock.message(wall:now.timeIntervalSince1970,uptime:ProcessInfo.processInfo.systemUptime,
+            offset:TimeZone.current.secondsFromGMT(for:now),force:force) else{completion?(false);return}
+        sendControl(CONTROL_CLOCK,message,completion:completion)
     }
-    private func sendClock(_ message:String) {
-        guard isReady,let p=peripheral,let rx=rxChar else {return}
+    /// 发送一条不能拆包的裸文字命令。完成回调只代表 BLE 写入成功，不代表圆屏已经执行。
+    private func sendControl(_ type:Int,_ message:String,completion:((Bool)->Void)?=nil) {
+        guard isReady,let p=peripheral,let rx=rxChar else{completion?(false);return}
         let data=Data(message.utf8)
-        // #TIME is 22 bytes in UTC+8, exceeding a default 20-byte command write.
-        // Share the existing one-in-flight ATT queue so this write is acknowledged
-        // and never overlaps a map's acknowledged write. It is not an M packet.
-        if rx.properties.contains(.write),data.count<=p.maximumWriteValueLength(for:.withResponse) {
-            clockWriteID=(clockWriteID+1)&255
-            bulkQ.replace(type:0,id:clockWriteID,packets:[data],prioritize:true)
-            pump()
-        } else if data.count<=p.maximumWriteValueLength(for:.withoutResponse) {sendOnce(message)}
+        // #TIME 超过默认 20 字节，和地图共用单条 ATT 队列，写入有回执才能说"已发送"。
+        let withResponse=rx.properties.contains(.write) && data.count<=p.maximumWriteValueLength(for:.withResponse)
+        let withoutResponse=rx.properties.contains(.writeWithoutResponse) && data.count<=p.maximumWriteValueLength(for:.withoutResponse)
+        guard withResponse || withoutResponse else{completion?(false);return}
+        // 后台命令（心跳校时）没有回调，别顶掉还在排队、正等界面回话的命令，否则界面会误报失败
+        if completion == nil, hasQueuedControl(type) {return}
+        controlWriteID+=1
+        let id=controlWriteID
+        bulkQ.replace(type:type,id:id,packets:[data],prioritize:true)
+        retireSupersededControl(type:type,keeping:id)
+        if let completion {controlWrites[id]=ControlWrite(type:type,completion:completion)}
+        pump()
+    }
+    private func isControlType(_ type:Int)->Bool {type==CONTROL_CLOCK || type==CONTROL_UNPAIR}
+    /// 同类型还有排在队列里、没发出去又等着回话的命令
+    private func hasQueuedControl(_ type:Int)->Bool {
+        let flyingID=bulkQ.inFlight.flatMap{isControlType($0.type) ? $0.id:nil}
+        return controlWrites.contains(where:{$0.value.type==type && $0.key != flyingID})
+    }
+    /// 同类型排队中的旧命令会被 replace 顶掉，先按失败结清，回调不能一直挂着。
+    private func retireSupersededControl(type:Int,keeping id:Int) {
+        let flying=bulkQ.inFlight
+        let dropped=controlWrites.filter{
+            $0.value.type==type && $0.key != id && !(flying?.type==type && flying?.id==$0.key)
+        }.map{$0.key}
+        for droppedID in dropped {
+            if let write=controlWrites.removeValue(forKey:droppedID) {write.completion(false)}
+        }
+    }
+    private func finishControl(_ part:BleBulkWriteQueue.Part,_ result:BleBulkWriteQueue.Result) {
+        guard isControlType(part.type),result != .retry else{return}
+        guard let write=controlWrites.removeValue(forKey:part.id) else{return}
+        write.completion(result == .sent)
+    }
+    private func failControlWrites() {
+        let writes=controlWrites
+        controlWrites.removeAll()
+        for write in writes.values {write.completion(false)}
     }
 
     // MARK: - 发送
@@ -270,7 +310,7 @@ final class BleLink: NSObject, ObservableObject {
 
     /// 发一条文字消息（同类型只留最新）
     func send(_ msg: String) {
-        if msg.hasPrefix("#TIME,"){sendClock(msg);return}
+        if msg.hasPrefix("#TIME,"){sendControl(CONTROL_CLOCK,msg);return}
         let k = keyOf(msg)
         if msg == "C" {                                 // 清屏：状态全部忘掉（亮度、风格、方向这些设置除外）
             let keep: Set<String> = ["#b", "#t", "#BC", "#R", "#Q", "#n", "#m", "#r", "#w"]
@@ -422,7 +462,8 @@ final class BleLink: NSObject, ObservableObject {
             let head=bulkQ.peek
             let responseRequired=head.map{part -> Bool in
                 guard responses else {return false}
-                if part.type==0 || !rx.properties.contains(.writeWithoutResponse) {return true}
+                if isControlType(part.type) {return part.data.count<=p.maximumWriteValueLength(for:.withResponse)}
+                if !rx.properties.contains(.writeWithoutResponse) {return true}
                 let seq=Int(part.data[5])|Int(part.data[6])<<8
                 let count=Int(part.data[3])|Int(part.data[4])<<8
                 return bulkBarrier.requiresResponse(seq:seq,parts:count,retry:part.attempts>0)
@@ -450,12 +491,14 @@ final class BleLink: NSObject, ObservableObject {
                 return
             }
             if choice == .bulk, let part = bulkQ.next() {
-                let clockCommand=part.type == 0
-                let seq = clockCommand ? 0 : Int(part.data[5]) | Int(part.data[6]) << 8
-                let parts = clockCommand ? 1 : Int(part.data[3]) | Int(part.data[4]) << 8
+                let controlCommand=isControlType(part.type)
+                let seq = controlCommand ? 0 : Int(part.data[5]) | Int(part.data[6]) << 8
+                let parts = controlCommand ? 1 : Int(part.data[3]) | Int(part.data[4]) << 8
                 lastWasCommand=false
-                let response = responses && (clockCommand || !rx.properties.contains(.writeWithoutResponse) || bulkBarrier.needsResponse(seq: seq, parts: parts,
-                    retry: part.attempts > 1, commandReady: p.canSendWriteWithoutResponse))
+                // 控制命令尽量带应答写入，界面才敢说"已发送"；通道太窄才退回无应答。
+                let controlResponse=controlCommand && part.data.count<=p.maximumWriteValueLength(for:.withResponse)
+                let response = responses && (controlResponse || (!controlCommand && (!rx.properties.contains(.writeWithoutResponse) || bulkBarrier.needsResponse(seq: seq, parts: parts,
+                    retry: part.attempts > 1, commandReady: p.canSendWriteWithoutResponse))))
                 traceBulk(part, event: "bulk-write", response: response)
                 if part.type==3,seq==parts-1 {mapMeter.tailIssued(id:part.id)}
                 if response {
@@ -469,7 +512,8 @@ final class BleLink: NSObject, ObservableObject {
                     }
                 } else {
                     p.writeValue(part.data, for: rx, type: .withoutResponse)
-                    _ = bulkQ.complete(success: true)
+                    let result=bulkQ.complete(success: true)
+                    if isControlType(part.type) {finishControl(part,result)}
                     mapPartCompleted(part)
                 }
             } else {
@@ -508,7 +552,7 @@ final class BleLink: NSObject, ObservableObject {
         if mapReceipt.waiting {DispatchQueue.main.asyncAfter(deadline:.now()+0.3){[weak self] in self?.pollMapReceipt()}}
     }
     private func traceBulk(_ part: BleBulkWriteQueue.Part, event: String, response: Bool = true) {
-        guard part.type != 0 else {return}
+        guard !isControlType(part.type) else {return}
         guard part.data.count >= BULK_HEADER else { return }
         let seq = Int(part.data[5]) | Int(part.data[6]) << 8
         let count = Int(part.data[3]) | Int(part.data[4]) << 8
@@ -531,6 +575,7 @@ final class BleLink: NSObject, ObservableObject {
         status = "已连接（数据包 \(maxWrite) 字节）"
         queue.removeAll()
         phoneClock=PhoneClockSync()
+        failControlWrites()
         bulkQ.reset(); bulkBarrier.reset(); bulkWriteSerial += 1
         mapReceipt.reset();mapMeter.reset();lastWasCommand=false
         requestBatteryInfo()                            // 电量：连上就问，别等圆屏 60 秒心跳
@@ -550,6 +595,7 @@ extension BleLink: CBCentralManagerDelegate, CBPeripheralDelegate {
     func centralManagerDidUpdateState(_ c: CBCentralManager) {
         if c.state != .poweredOn {
             isReady = false; txNotifyReady = false; buildingsSupported = false; mediaHIDSupported = false; mediaHIDReady = false; mediaHIDMode = false; mediaLyricsSupported = false; mediaLyricsActive = false; mediaAMSControls = 0; verified = false; buildingProbe.reset(); batteryProbe.reset()
+            failControlWrites()
         MusicBridge.shared.resetAMS()
         }
         switch c.state {
@@ -588,6 +634,7 @@ extension BleLink: CBCentralManagerDelegate, CBPeripheralDelegate {
         mediaHIDSupported = false; mediaHIDReady = false; mediaHIDMode = false; mediaLyricsSupported = false; mediaLyricsActive = false; mediaAMSControls = 0; verified = false; buildingProbe.reset(); txNotifyReady = false
         MusicBridge.shared.resetAMS()
         isReady = false
+        failControlWrites()
         connectionRetries+=1
         retryAfter=ProcessInfo.processInfo.systemUptime+(connectionRetries>=3 ? 30 : 2)
         handshake.begin(.idle,now:ProcessInfo.processInfo.systemUptime)
@@ -600,6 +647,7 @@ extension BleLink: CBCentralManagerDelegate, CBPeripheralDelegate {
         screenBattery=nil;screenCharging=false
         MapPipelineTrace.event("link-disconnected",["ready":false])
         isReady = false
+        failControlWrites()
         bulkQ.reset(); bulkBarrier.reset(); bulkWriteSerial += 1
         mapReceipt.reset();mapMeter.reset();lastWasCommand=false
         buildingsSupported = false
@@ -639,7 +687,7 @@ extension BleLink: CBCentralManagerDelegate, CBPeripheralDelegate {
         guard p === peripheral else { return }
         guard ch === txChar else { return }
         txNotifyReady = error == nil && ch.isNotifying
-        guard txNotifyReady else { isReady = false; status = "圆屏通知通道未就绪，请重新连接"; return }
+        guard txNotifyReady else { isReady = false; failControlWrites(); status = "圆屏通知通道未就绪，请重新连接"; return }
         if rxChar != nil { onLinkReady() }
     }
 
@@ -648,13 +696,14 @@ extension BleLink: CBCentralManagerDelegate, CBPeripheralDelegate {
     func peripheral(_ p: CBPeripheral, didWriteValueFor ch: CBCharacteristic, error: Error?) {
         guard p === peripheral, ch === rxChar, let part = bulkQ.inFlight else { return }
         let now=ProcessInfo.processInfo.systemUptime
-        if part.type != 0,now-lastATTTraceAt>=1 {
+        if !isControlType(part.type),now-lastATTTraceAt>=1 {
             lastATTTraceAt=now
             MapPipelineTrace.event("att-response",["type":part.type,"id":part.id,"elapsed":max(0,now-attWriteStartedAt),"bulkQueued":bulkQ.queuedCount])
         }
         traceBulk(part, event: error == nil ? "bulk-write-response" : "bulk-write-error")
         bulkBarrier.reset()
         let result=bulkQ.complete(success:error == nil)
+        if isControlType(part.type) {finishControl(part,result)}
         if error==nil {mapPartCompleted(part)}
         else if result == .failed,part.type==3 {mapReceipt.reset();mapMeter.cancel()}
         pump()

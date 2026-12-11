@@ -18,7 +18,7 @@ struct ConnectSheetView: View {
                         Image(systemName: "xmark").font(.system(size: 13, weight: .bold)).foregroundColor(AppTheme.sub)
                             .frame(width: 44, height: 44).background(Circle().fill(AppTheme.secondaryFill))
                     }
-                    .buttonStyle(.plain).accessibilityLabel("关闭连接界面")
+                    .buttonStyle(PressableButtonStyle()).accessibilityLabel("关闭连接界面")
                 }
                 .padding(.horizontal, 16).padding(.top, 12)
 
@@ -71,7 +71,7 @@ struct ReconnectBanner: View {
                 Image(systemName: "xmark").font(.caption.weight(.bold)).foregroundColor(AppTheme.sub)
                     .frame(width: 44, height: 44).contentShape(Rectangle())
             }
-            .buttonStyle(.plain).accessibilityLabel("关闭重连提示")
+            .buttonStyle(PressableButtonStyle()).accessibilityLabel("关闭重连提示")
         }
         .padding(.leading, 16).padding(.trailing, 4).frame(maxWidth: .infinity, minHeight: 52)
         .background(RoundedRectangle(cornerRadius: 18).fill(AppTheme.card))
