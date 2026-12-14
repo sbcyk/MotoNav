@@ -20,7 +20,7 @@
 
 ### 变更
 
-- 圆屏控制命令改成等蓝牙写入真实完成后才回调：App 到圆屏是 ATT 写，圆屏没有应用层回执，原来点完就报「已同步 / 已清除」属于假报。现在「同步时间」「清除其他手机」只在写入完成后回「已发送」。记账按写入编号而不是按命令类型——`bulkQ.replace` 会顶掉排队中的旧包，按类型记账会让旧命令的完成替新命令报成功；`controlWriteID` 从 `&255` 改成无界递增，避免回绕撞车。
+- 圆屏控制命令改走带应答写入：新增 `BleLink.sendControl` / `controlWrites` / `finishControl` / `failControlWrites`。App 到圆屏是 ATT 写，圆屏没有应用层回执，原来点完立刻报「已同步 / 已清除」属于假报，现在「同步时间」「清除其他手机」只在写入完成后回「已发送」。记账用写入编号（`controlWriteID` 无界递增，不取模到 8 位，避免回绕撞车）而不是按命令类型——`bulkQ.replace` 会顶掉排队中的旧包，按类型记账会让旧命令的完成替新命令报成功。
 - 断开、连接失败、蓝牙关闭、通知通道未就绪、attach、onLinkReady 六条路径统一走 `failControlWrites()`，否则回调悬挂、按钮永远停在「发送中」。后台心跳校时（无回调）遇到排队中的用户命令要让路，否则会把用户命令顶掉、界面误报失败。
 - 本次**未新增固件协议字段**：两条按钮反馈的收益不值得为它扩大兼容面。
 - 地图支持旁听浏览手势：`MotorMap` 加 `browsing` 绑定并旁听平移手势（与内层同时识别、不吞触摸、只在手势开始且单指时触发），内嵌路线图点一下可进全屏。
@@ -317,6 +317,7 @@
 [1.6.0]: https://github.com/sbcyk/MotoNav/compare/ios-1.5.0...ios-1.6.0
 [2.9.1]: https://github.com/sbcyk/MotoNav/compare/fw-v2.9.0...fw-v2.9.1
 [2.9.0]: https://github.com/sbcyk/MotoNav/compare/fw-v2.3.0...fw-v2.9.0
+[2.0.0]: https://github.com/sbcyk/MotoNav/compare/fw-v1.1.1...fw-v2.0.0
 [1.2.0]: https://github.com/sbcyk/MotoNav/compare/ios-1.1.0...ios-1.2.0
 [2.3.0]: https://github.com/sbcyk/MotoNav/compare/fw-v2.2.0...fw-v2.3.0
 [2.2.0]: https://github.com/sbcyk/MotoNav/compare/fw-v2.1.1...fw-v2.2.0
