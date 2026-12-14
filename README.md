@@ -55,7 +55,7 @@ bash build-ios.sh          # 需 macOS + Xcode + CocoaPods 1.16.2，产出 outpu
 
 首次使用要在 App 设置页填高德 iOS Key（Key 要绑定签名后的 Bundle ID），不填时搜索框下面会常驻提示。
 
-版本号：App 只改 `MARKETING_VERSION`（`ios/MotoNav.xcodeproj/project.pbxproj`），固件要 `FW_VERSION`、`RELEASE_VERSION`、`flash.ps1` 三处一起改，细则和 tag 规范见 `AGENTS.md`。
+版本号：App 只改 `MARKETING_VERSION`（`ios/MotoNav.xcodeproj/project.pbxproj`，四处构建配置要同值），固件要 `FW_VERSION`、`RELEASE_VERSION`、`firmware/windows-flasher/flash.ps1` 三处一起改（`flash.ps1` 里版本比对和标题两处硬编码），细则和 tag 规范见 `AGENTS.md`。
 
 ## 目录
 
