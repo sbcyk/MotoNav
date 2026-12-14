@@ -78,7 +78,7 @@ final class BleLink: NSObject, ObservableObject {
     private var phoneClock=PhoneClockSync()
     // 裸文字控制命令也走单条 ATT 队列：0 是校时，-1 是清除其他手机，负数不会和地图大块类型撞上。
     private let CONTROL_CLOCK=0
-    private let CONTROL_UNPAIR=-1
+    private let CONTROL_UNPAIR = -1
     private var controlWriteID=0
     private struct ControlWrite { let type:Int; let completion:(Bool)->Void }
     private var controlWrites:[Int:ControlWrite]=[:]     // 按写入编号记账：旧命令完成时不能替新命令报成功
@@ -155,7 +155,7 @@ final class BleLink: NSObject, ObservableObject {
         UserDefaults.standard.set(id.uuidString,forKey:"ble_peripheral")
         attach(chosen)
     }
-    func forgetOtherPhones(completion:((Bool)->Void)?=nil) {
+    func forgetOtherPhones(completion:((Bool)->Void)? = nil) {
         guard isReady,verified else{completion?(false);return}
         sendControl(CONTROL_UNPAIR,"#UNPAIR",completion:completion)
     }
@@ -247,7 +247,7 @@ final class BleLink: NSObject, ObservableObject {
         return min(min(p.maximumWriteValueLength(for: .withoutResponse), response), MAX_WRITE)
     }
 
-    func syncPhoneClock(force:Bool=false,completion:((Bool)->Void)?=nil) {
+    func syncPhoneClock(force:Bool=false,completion:((Bool)->Void)? = nil) {
         guard isReady,verified else{completion?(false);return}
         // 后台校时先让一让：排队中还有等着给界面回话的命令时，这次不生成消息，免得白丢一次同步
         if completion == nil, hasQueuedControl(CONTROL_CLOCK) {return}
@@ -257,7 +257,7 @@ final class BleLink: NSObject, ObservableObject {
         sendControl(CONTROL_CLOCK,message,completion:completion)
     }
     /// 发送一条不能拆包的裸文字命令。完成回调只代表 BLE 写入成功，不代表圆屏已经执行。
-    private func sendControl(_ type:Int,_ message:String,completion:((Bool)->Void)?=nil) {
+    private func sendControl(_ type:Int,_ message:String,completion:((Bool)->Void)? = nil) {
         guard isReady,let p=peripheral,let rx=rxChar else{completion?(false);return}
         let data=Data(message.utf8)
         // #TIME 超过默认 20 字节，和地图共用单条 ATT 队列，写入有回执才能说"已发送"。
