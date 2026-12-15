@@ -1,6 +1,6 @@
 #pragma once
 // Shared by both boards. Draws only into the existing 466 x 466 canvas.
-// Stable brand IDs are also used by BootBrand.kt. No heap allocation or external files at runtime.
+// Stable brand IDs are shared with the phone app (Settings.bootBrands). No heap allocation or external files at runtime.
 #include <stdint.h>
 #include <math.h>
 #include <string.h>

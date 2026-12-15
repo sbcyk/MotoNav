@@ -215,7 +215,7 @@ UI 是脏标记 + 按需重绘，不是固定帧率。项目里说的"帧率"指
 - 目标形态是**混合**：背景一张 8bpp 位图一次画完，前景的环、扫描光、标识仍走 `Painter` 矢量。logo 只留两个——MOTONAV（id 0，`drawBadge` 末尾那段矢量摩托，不是位图）和无极 VOGE（id 13，`data13`，1,260 对 ≈ 2.5 KB）。其余 15 张删数据、`Logos[]` 槽位留空，`w == 0` 回退默认摩托动画
 - `Brands[]` 的 17 个名字和 `valid()` 的值域 `0..17` **不跟着缩**：缩了会让 NVS 里已存的 `bootbrand` 指到别的品牌，也强制 iOS 端同步改，变成不兼容改动。删标只删位图数据，不动 ID 表
 - 选中哪个品牌存在 NVS 键 `bootbrand`，值域 `0..17`：`0` 是 MOTONAV，`1..16` 是各车厂，`17` 不叠加任何品牌标（`drawBadge` 里 `if(id==Off) return`）
-- 品牌 ID 是协议里的稳定 ID，改这里必须同步手机端 `BootBrand.swift` / `BootBrand.kt`
+- 品牌 ID 是协议里的稳定 ID，改这里必须同步手机端 `Settings.bootBrands`（`ios/MotoNav/Settings.swift`，索引 `0..16` 品牌、`17` 关闭动画）
 
 ### 代码约定
 
@@ -389,7 +389,7 @@ iOS 出包：`Run workflow` → 选分支（build 号由 run 号自动生成，�
 3. `firmware/libraries/` 必须当依赖源，不用系统装的 GFX / SensorLib
 4. `MotoNavIpcStackGuard` 不能删
 5. 版本串保持 `v` 前缀，`build.py` 靠它抓版本
-6. 改开屏品牌 ID，同步手机端 `BootBrand.swift` / `BootBrand.kt`
+6. 改开屏品牌 ID，同步手机端 `Settings.bootBrands`（`ios/MotoNav/Settings.swift`）
 7. NVS 键名（`qspi` / `rot` / `rotd` / `bootbrand` / `mediahid` / `fastf` / `appear`，命名空间 `motonav`）改名会让老设备设置丢失
 8. 协议数字（485 / 517 / 15 / 13 栏）两端成对改
 9. iOS 主 App 和 `MotoNavShare.appex` 的版本号必须完全一致，否则 `build-ios-ipa.sh` 直接失败
