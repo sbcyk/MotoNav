@@ -6,15 +6,20 @@ void handleBulk(const uint8_t *d, int n) {
   int type = d[1], id = d[2];
   int parts = d[3] | (d[4] << 8), seq = d[5] | (d[6] << 8);
   uint32_t total = (uint32_t)rd32(d + 7), off = (uint32_t)rd32(d + 11);
-  if (type < 1 || type > 4) return;
+  if (type < 1 || type > 5) return;   // v2.10 放开 type 5 设备存块
   Bulk &b = bulks[type];
   if (!b.buf || total == 0 || total > b.cap || parts == 0 || parts > 4096 || seq >= parts) return;
+  if (type == 5 && cacheStoreActive) return;   // 上一块还在写盘，忽略重复/重发
   if (id != b.id || total != b.total || parts != b.parts) {     // 新的一份：从头开始收
     if(type==3)cancelPendingRaster();
     b.id = id; b.total = total; b.parts = parts; b.got = 0; b.done = false;
     memset(b.mask, 0, sizeof(b.mask));
   }
-  if (b.done) { pendingAck = "K," + String(type) + "," + String(id); return; }   // 重复的：再确认一次
+  if (b.done) {
+    String ack = "K," + String(type) + "," + String(id);
+    if (type == 5) pendingCacheAck = ack; else pendingAck = ack;
+    return;   // 重复的：再确认一次
+  }
   if(type==3 && pendingRasterWork.active)return; // A duplicate tail must not acknowledge unfinished work.
   uint32_t len = n - 15;
   if (off >= total) return;
@@ -25,6 +30,13 @@ void handleBulk(const uint8_t *d, int n) {
     b.got++;
   }
   if (b.got >= b.parts) {
+    if (type == 5) {
+      if (!cacheStartStore(id, b.buf, total)) {
+        pendingCacheAck = "N,5," + String(id);
+        b.done=false; b.id=-1; b.got=0; b.total=0; b.parts=0; memset(b.mask,0,sizeof(b.mask));
+      }
+      return;
+    }
     b.done = true;
     if (type == 1) {
       uint8_t *t = mapShow; mapShow = b.buf; b.buf = t;   // 交换：新图显示，旧缓冲留着收下一块

@@ -37,6 +37,11 @@ void sendPendingAck() {
     txChar->notify();
     pendingAck = "";
   }
+  if (pendingCacheAck.length()) {              // v2.10 设备缓存回执
+    txChar->setValue((uint8_t *)pendingCacheAck.c_str(), pendingCacheAck.length());
+    txChar->notify();
+    pendingCacheAck = "";
+  }
   if (pendingStat2.length()) {
     txChar->setValue((uint8_t *)pendingStat2.c_str(), pendingStat2.length());
     txChar->notify();

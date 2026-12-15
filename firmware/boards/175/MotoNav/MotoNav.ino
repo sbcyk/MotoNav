@@ -29,6 +29,7 @@
 #include "src/map/RasterWorkQueue.h"
 #include "src/display/RowWorker.h"
 #include "src/map/RasterRenderer.h"
+#include "src/map/CacheStore.h"      // v2.10 设备端地图块缓存
 #include "src/map/RouteRenderer.h"
 #include "src/protocol/BulkReceiver.h"
 #include "src/power/BatteryPolling.h"
@@ -77,6 +78,7 @@ void setup() {
   iconBuf = (uint16_t *)ps_malloc(ICON_BUF_W * ICON_BUF_H * 2);   // v1.8.1 图标缓存
   buildRingLut();                                                   // v1.8.3 抗锯齿圆环查找表
   mapInit();                                                        // v2.0 小地图缓冲
+  cacheInit();                                                      // v2.10 ffat 设备缓存
   for (int i = 0; i < IMG_SLOTS; i++) {
     imgs[i].show = (uint8_t *)ps_malloc(IMG_MAX);
     imgs[i].recv = (uint8_t *)ps_malloc(IMG_MAX);
@@ -258,6 +260,7 @@ void loop() {
   }
 
   pollRasterWork(); // Bound map processing so navigation and touch keep refreshing.
+  cacheTick();      // v2.10 设备存块每轮写一片，避免长时间卡住绘制
   updateStats();
   if (pendingStat.length()) { pendingStat2 = pendingStat; pendingStat = ""; }
   sendPendingAck();                                    // v2.0 地图收齐的确认 / v2.2 帧率

@@ -89,7 +89,7 @@ struct Bulk {
   int id; uint32_t total; uint16_t parts; uint16_t got; bool done;
   uint8_t mask[512];        // 每片一位，最多 4096 片
 };
-Bulk bulks[5];              // 下标 1 = 地图块，2 = 路线，3 = 图片地图（v2.5），4 = 原路线（v4.4）
+Bulk bulks[6];              // 下标 1 = 地图块，2 = 路线，3 = 图片地图（v2.5），4 = 原路线（v4.4），5 = 设备存块（v2.10）
 
 // ---- v4.4 原路线（导入的高德分享路线）：导航时画成一条淡色细线，走错路时能看到原来该走哪 ----
 #define GHOST_PTS 6000
@@ -116,6 +116,7 @@ float rasMpp = 1.5f;                    // 每像素多少米（真值由包体�
 unsigned long rasterAt = 0, vectorAt = 0;
 bool pendingBuildingCapability = false;
 String pendingAck = "";     // 待发给手机的确认
+String pendingCacheAck = ""; // v2.10 设备缓存回执（K/N,5/6/7 与 CAP,MC）
 
 // ---- 地图块（正在显示的）----
 uint8_t *mapShow = nullptr;

@@ -123,7 +123,7 @@ firmware/
     ├── src/core/               FirmwareConfig（版本号）· DeviceContext · FunctionDeclarations
     ├── src/connectivity/       Bluetooth · HID · Notifications
     ├── src/protocol/           CommandReceiver · BulkReceiver · TextBitmapReceiver
-    ├── src/map/                矢量/路线/栅格/ghost 的解码与渲染
+    ├── src/map/                矢量/路线/栅格/ghost 的解码与渲染 · CacheStore.h 设备端地图块缓存（v2.10）
     ├── src/pages/              6 个页面
     ├── src/display/            DisplayPipeline（整屏刷新 / 旋转）
     ├── src/graphics/           矢量绘制、进度环、车道、路口、状态栏
@@ -247,6 +247,7 @@ UI 是脏标记 + 按需重绘，不是固定帧率。项目里说的"帧率"指
 | 路线 / ghost | 96 KB / ~96 KB | PSRAM |
 | 13 栏文字位图（收发各一份） | ≈ 208 KB | PSRAM |
 | 接收环形队列 | 48×512 = 24 KB | 内部 RAM |
+| 设备存块收包 `bulks[5]` | 500 KB（v2.10） | PSRAM |
 
 没有 PSRAM 或不足 4MB 的板子跑不动，这也决定了这套固件只能刷 1.75。
 
@@ -262,10 +263,10 @@ UI 是脏标记 + 按需重绘，不是固定帧率。项目里说的"帧率"指
 | 配对 | 6 位随机码，**开机 2 分钟内**允许配对；已配对设备随时可连 |
 | 安全 | `encrypted && authenticated` 才算认证通过，未认证不接收控制指令 |
 | 分包 | 485 字节/包，MTU 517，`'M'` 头 15 字节 |
-| 确认 | `K,type,id`；重复末包只再确认一次 |
+| 确认 | `K,type,id`；重复末包只再确认一次；设备缓存另有 `K/N,5/6/7,<槽>`（存块/显示/删槽）与能力 `CAP,MC,1,<free>,<total>` |
 | 大块类型 | 1 矢量地图 / 2 路线（增量坐标）/ 3 栅格位图 / 4 ghost 原路线 |
 | 文字位图 | `'B'` 帧，13 栏 |
-| 文本指令 | 约 50 条，全部 `#` 前缀（唯一例外是"方向,距离"），未知 `#` 指令安全忽略；`#TH,0/1` 是主题包（见「主题包」），回执 `TH,<n>` |
+| 文本指令 | 约 55 条，全部 `#` 前缀（唯一例外是"方向,距离"），未知 `#` 指令安全忽略；`#TH,0/1` 是主题包（见「主题包」），回执 `TH,<n>`；`#MC?` 查设备缓存、`#MS,<槽>` 显示、`#MD,<槽>` 删槽（v2.10） |
 | 音乐 | HID over GATT + Apple AMS，键码 上一首 `0x00B6` / 播放暂停 `0x00CD` / 下一首 `0x00B5` |
 
 要改这些数字，手机端和固件必须同时改，单改一端直接断连。
@@ -349,7 +350,7 @@ esp32:esp32:esp32s3:FlashSize=32M,PartitionScheme=app5M_fat24M_32MB,PSRAM=opi,CD
 - 分区表只决定代码和文件写入的地址与上限，不改变 Flash 模式/频率、PSRAM 模式、CPU 频率与 cache 配置，因此与运行速度无关。
 - 切换方案必须整片刷（`--erase-all`），NVS 位于 `0x9000`，其余区域地址随方案变化，设置与手机配对会清空。
 - 当前固件占用 app0 1,462,463 字节（镜像，v2.6.0），约 4.50MB 方案的 30%、12.50MB 方案的 12%。
-- 当前固件未挂载任何文件系统：源码中无 `FATFS`/`FFat`/`SPIFFS` 引用，上述 ffat / spiffs 分区目前均为未使用空间。
+- v2.10 起固件挂载 ffat 分区做设备端地图块缓存（`/mc/<0..255>.bin`，`FFat.totalBytes()` 约 22.64 MiB）；spiffs 未使用。
 - `max_app_32MB.csv`（单槽 31.87MB，无 OTA、无文件系统）存在于 `tools/partitions/`，但不是菜单项，要使用需自定义分区表。
 
 `build.py` 会从 `src/core/FirmwareConfig.h` 里正则抓 `#define FW_VERSION "v..."` 当版本号，格式必须带 `v` 前缀。链接参数 `-Wl,--wrap=xTaskCreatePinnedToCore` 来自 `MotoNavIpcStackGuard`，删了这个库会丢掉 IPC 栈越界的修复，表现为蓝牙初始化时反复重启。

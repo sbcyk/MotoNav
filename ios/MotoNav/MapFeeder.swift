@@ -29,12 +29,16 @@ final class MapFeeder: ObservableObject {
     static let TYPE_ROUTE = 2
     static let TYPE_RASTER = 3
     static let TYPE_GHOST = 4
+    static let TYPE_CACHE = 5          // 设备端存块（bulk type 5）
+    static let TYPE_CACHE_SHOW_ACK = 6 // K,6,slot：设备已从缓存显示成功
+    static let TYPE_CACHE_DELETE_ACK = 7 // K,7,slot：设备已删槽
 
     static let SRC_AMAP = 3
     static let THEME_SAT = 10
 
     @Published var status = "（导航时自动下载附近地图）"
     @Published var offlineStatus = "选择路线后，在前台自动准备沿线离线底图"
+    @Published var deviceCacheStatus = ""
     @Published var chunkInfo = ""
     @Published var buildingInfo = ""
     @Published var routeInfo = ""
@@ -95,9 +99,52 @@ final class MapFeeder: ObservableObject {
     private var canCapture:Bool {renderingAvailable && UIApplication.shared.applicationState == .active}
     private var buildingMode: Bool { Settings.shared.theme == 1 && Settings.shared.mapSource == Self.SRC_AMAP && Settings.shared.buildings && BleLink.shared.buildingsSupported }
 
+    // ---- 设备端预载 / 设备缓存显示 ----
+    private let deviceManifest = DeviceCacheManifest()
+    private let deviceCacheWindowMeters = 50_000.0
+    private let deviceCacheReserveBytes = 65_536
+    private struct PendingCacheDisplay {
+        let serial: Int, slot: Int, key: DeviceRasterKey, cx: Double, cy: Double
+        let node: RouteMapPlan.Node, style: Int, bytes: Int, buildingsComplete: Bool, sentAt: Date
+    }
+    private var cacheDisplaySerial = 0
+    private var cacheDisplay: PendingCacheDisplay?
+    private var preloadPending = false
+    private var preloadSlot = -1
+    private var preloadKey: DeviceRasterKey?
+    private var preloadNode: RouteMapPlan.Node?
+    private var preloadStyle = 0
+    private var preloadBytes = 0
+    private var preloadStartedAt = Date.distantPast
+    private var preloadWireDoneAt: Date?
+    private var preloadFailedAt: [DeviceRasterKey: Date] = [:]
+    private var deletingSlot: Int?
+    private var cacheDeleteStartedAt = Date.distantPast
+    private var cacheDisplayFailures: [Int: Int] = [:]
+    private var cacheHits = 0
+    private var cacheDisplayFailuresTotal = 0
+    private var preloadDoneCount = 0
+    private var preloadDoneBytes = 0
+    private var preloadDoneSeconds = 0.0
+    private var cacheCapacityBackoff = Date.distantPast
+    private var lastDeviceName = ""
+    private var chunkFromDevice = false
+    private var chunkDeviceSlot = -1
+    private var cacheTickTimer: Timer?
+    private var cacheObservers: [NSObjectProtocol] = []
 
     private var enabled: Bool { Settings.shared.mapOn }
     private var satMode: Bool { Settings.shared.theme == MapFeeder.THEME_SAT }
+
+    init() {
+        let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in self?.deviceCacheTick() }
+        RunLoop.main.add(timer, forMode: .common)
+        cacheTickTimer = timer
+        let center = NotificationCenter.default
+        cacheObservers.append(center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in self?.pausePreload() })
+        cacheObservers.append(center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in self?.deviceCacheTick() })
+        updateDeviceCacheStatus()
+    }
 
     /// Preserve prepared offline packets when navigation starts.
     func onNaviStart() { routeKey = "" }
@@ -115,6 +162,8 @@ final class MapFeeder: ObservableObject {
         }
     }
     func onNaviEnd() {
+        pausePreload(); cacheDisplaySerial += 1; cacheDisplay = nil
+        chunkFromDevice = false; chunkDeviceSlot = -1
         offlineMaps?.close(); offlineMaps = nil; offlineKey = ""
         handoff.clear()
         deferredRoofs=nil;upgradeBase=nil
@@ -123,6 +172,8 @@ final class MapFeeder: ObservableObject {
     }
     func resetChunk() {
         Settings.shared.syncBuildingContinuity()
+        pausePreload(); cacheDisplaySerial += 1; cacheDisplay = nil
+        chunkFromDevice = false; chunkDeviceSlot = -1
         handoff.clear();confirmedCenter=nil;deferredRoofs=nil;upgradeBase=nil;lastRoofUpgradeProbe = .distantPast
         buildingInfo = ""; lastBuildingTry = .distantPast
         workToken.cancel(); requestSerial += 1; fetching = false
@@ -168,6 +219,7 @@ final class MapFeeder: ObservableObject {
         for c in coords { hasher.combine(c.lat); hasher.combine(c.lng) }
         let identity = "\(key)|\(hasher.finalize())|\(src)|\(buildingMode)"
         if identity == offlineKey, offlineMaps != nil { return }
+        pausePreload(); cacheDisplaySerial += 1; cacheDisplay = nil
         handoff.clear()
         offlineMaps?.close(); offlineKey = identity; routeProgress = -1
         workToken.cancel(); requestSerial += 1; fetching = false
@@ -196,7 +248,7 @@ final class MapFeeder: ObservableObject {
                         self.fetchChunk(f,node.x,node.y,node:node)
                     }
                 }, onStatus: { [weak self] status in
-                    if self?.offlineKey == identity { self?.offlineStatus = status }
+                    if self?.offlineKey == identity { self?.offlineStatus = status; self?.deviceCacheTick() }
                 })
             offlineMaps = maps; maps.start()
         } catch { offlineStatus = "沿线离线地图：\(error.localizedDescription)" }
@@ -285,7 +337,7 @@ final class MapFeeder: ObservableObject {
         if !canCapture,needsMap,!servedCache,!confirmedCovered {
             status="此处底图尚未缓存，保留已有地图；回前台补充"
         }
-        tryUpgradeBuildings();checkResend()
+        tryUpgradeBuildings();checkResend();deviceCacheTick()
     }
     private func roofDeliveryAllowed(_ bytes:Data,cx:Double,cy:Double)->Bool {
         guard haveChunk,chunkAcked,let p=pose,let center=confirmedCenter,
@@ -323,13 +375,14 @@ final class MapFeeder: ObservableObject {
         BleLink.shared.cancelMapTransfers()
         chunkBytes=old.bytes;chunkRoadBytes=old.roadBytes;chunkCx=old.cx;chunkCy=old.cy;chunkId=saved.id
         chunkType=old.type;chunkSat=old.sat;chunkStyle=old.style
+        chunkFromDevice=false;chunkDeviceSlot = -1
         chunkAcked=true;chunkBuildingsComplete=RasterPacket.isBuilding(old.bytes)
         confirmedCenter=(old.cx,old.cy);upgradeBase=nil;lastRoofUpgradeProbe=Date()
         status="保留已确认底图，优先准备前方道路";chunkInfo="地图块 #\(chunkId)：已确认底图"
     }
     private func tryUpgradeBuildings() {
         guard enabled,buildingMode,haveChunk,chunkAcked,!chunkBuildingsComplete,!fetching,
-              BleLink.shared.isReady,!BleLink.shared.bulkPending,
+              BleLink.shared.isReady,!BleLink.shared.realtimeBulkPending,
               Date().timeIntervalSince(lastRoofUpgradeProbe)>=2 else {return}
         lastRoofUpgradeProbe=Date()
         let saved=deferredRoofs.flatMap{p -> MapHandoffBuffer.Packet? in
@@ -408,14 +461,16 @@ final class MapFeeder: ObservableObject {
         chunkBuildingsComplete = complete
         if complete,deferredRoofs?.cx==cx,deferredRoofs?.cy==cy {deferredRoofs=nil}
         haveChunk = true; chunkSat = sat; chunkCx = cx; chunkCy = cy
+        chunkFromDevice = false; chunkDeviceSlot = -1
         nextChunkId = (nextChunkId + 1) & 0xFF;chunkId=nextChunkId;chunkType = type; chunkAcked = false
         status = complete ? "高德建筑底图已就绪" : "地图已就绪"
         chunkInfo = "地图块 #\(chunkId)：\(info)，\(b.count / 1024) KB" + (buildingMode && !complete ? "（建筑尚未完成，显示普通底图）" : "")
         sendChunk()
     }
-    private func useCachedMap(_ f:MapGeo.Frame,node:RouteMapPlan.Node)->Bool {
+    private func useCachedMap(_ f:MapGeo.Frame,node:RouteMapPlan.Node,allowDevice:Bool = true)->Bool {
         guard !satMode,Settings.shared.theme != 11 else {return false}
         if haveChunk,chunkStyle==Settings.shared.theme,chunkBuildingsComplete,abs(chunkCx-node.x)<1,abs(chunkCy-node.y)<1 {return true}
+        if allowDevice, tryDeviceDisplay(f, node: node) { return true }
         let cache=RouteMapCache.shared,src=Settings.shared.mapSource,style=Settings.shared.theme
         let roofs=buildingMode ? cache.read(frame:f,source:src,buildings:true,node:node,style:style):nil
         guard let bytes=roofs ?? cache.read(frame:f,source:src,buildings:false,node:node,style:style) else {return false}
@@ -428,6 +483,7 @@ final class MapFeeder: ObservableObject {
         let cx=cacheNode.x,cy=cacheNode.y
         // Cached maps are independent of screenshot jobs and their failure backoff.
         if !canCapture { _=useCachedMap(f,node:cacheNode);return }
+        pausePreload()
         fetching = true; status = "正在准备附近地图…"; requestSerial += 1
         fetchingCenter = (cx, cy); fetchingBaseReady = false
         let serial = requestSerial
@@ -496,6 +552,7 @@ final class MapFeeder: ObservableObject {
     }
     private func sendChunk() {
         guard let b = chunkBytes, enabled, Settings.shared.theme != 11,chunkStyle==Settings.shared.theme else { return }
+        pausePreload()
         chunkSentAt = Date()
         let wire = BleLink.shared.buildingsSupported ? b : RasterPacket.forLegacy(b)
         MapPipelineTrace.packet(wire, type: chunkType, id: chunkId, ready: BleLink.shared.isReady)
@@ -533,6 +590,7 @@ final class MapFeeder: ObservableObject {
 
     private func sendRoute() {
         guard let b = routeBytes, enabled else { return }
+        pausePreload()
         routeSentAt = Date()
         BleLink.shared.sendBulk(type: MapFeeder.TYPE_ROUTE, id: routeId, data: b)
     }
@@ -559,6 +617,7 @@ final class MapFeeder: ObservableObject {
 
     private func sendGhost() {
         guard let b = ghostBytes, enabled else { return }
+        pausePreload()
         ghostSentAt = Date()
         BleLink.shared.sendBulk(type: MapFeeder.TYPE_GHOST, id: ghostId, data: b)
     }
@@ -567,6 +626,9 @@ final class MapFeeder: ObservableObject {
 
     /// 圆屏回复 "K,类型,编号"：这一份收齐了
     func onAck(type: Int, id: Int) {
+        if type == Self.TYPE_CACHE { preloadAcknowledged(slot: id); return }
+        if type == Self.TYPE_CACHE_SHOW_ACK { cacheShowAcknowledged(slot: id); return }
+        if type == Self.TYPE_CACHE_DELETE_ACK { cacheDeleteAcknowledged(slot: id); return }
         if type == chunkType && id == chunkId {
             chunkAcked = true; status = "圆屏已收到地图"
             upgradeBase=nil
@@ -586,7 +648,7 @@ final class MapFeeder: ObservableObject {
 
     private func checkResend() {
         let b = BleLink.shared
-        if !b.isReady || b.bulkPending { return }
+        if !b.isReady || b.realtimeBulkPending { return }
         if chunkBytes != nil && !chunkAcked && Date().timeIntervalSince(chunkSentAt) > 2 { sendChunk() }
         if routeBytes != nil && !routeAcked && Date().timeIntervalSince(routeSentAt) > RESEND { sendRoute() }
         if ghostBytes != nil && !ghostAcked && Date().timeIntervalSince(ghostSentAt) > RESEND { sendGhost() }
@@ -608,9 +670,328 @@ final class MapFeeder: ObservableObject {
         return "导航时自动下载"
     }
 
+
+    // MARK: - 设备端地图块缓存（第二期：ffat 存块 + 滚动预载）
+
+    private func nodeKey(frame: MapGeo.Frame, node: RouteMapPlan.Node, style: Int, buildings: Bool = false) -> DeviceRasterKey {
+        let half = RasterPacket.halfMeters
+        let x0 = Int((node.x - half).rounded()), y0 = Int((node.y + half).rounded())
+        let flags = RasterPacket.mmPerPixel | (style == 0 ? 0x8000 : 0) | (buildings ? 0x4000 : 0)
+        return DeviceRasterKey(frame: frame.id, x0: x0, y0: y0, w: RasterPacket.size, h: RasterPacket.size, flags: flags)
+    }
+
+    private func updateDeviceCacheStatus() {
+        if !BleLink.shared.cacheSupported {
+            let text = "设备缓存：圆屏未连接或旧固件不支持预载"
+            if text != deviceCacheStatus { deviceCacheStatus = text }
+            return
+        }
+        let storedMB = String(format: "%.1f", Double(deviceManifest.totalBytes) / 1048576.0)
+        let freeMB = String(format: "%.1f", Double(BleLink.shared.cacheFreeBytes) / 1048576.0)
+        var text = "设备缓存：已存 \(deviceManifest.entries.count) 块 / \(storedMB) MB，圆屏空闲 \(freeMB) MB；命中 \(cacheHits) 次，失败 \(cacheDisplayFailuresTotal) 次"
+        if preloadDoneCount > 0 {
+            let avg = String(format: "%.1f", Double(preloadDoneBytes) / Double(preloadDoneCount) / 1024.0)
+            let secs = String(format: "%.1f", preloadDoneSeconds)
+            text += "；预载 \(preloadDoneCount) 块均 \(avg) KB 共 \(secs) 秒"
+        }
+        if text != deviceCacheStatus { deviceCacheStatus = text }
+    }
+
+    func onDeviceCacheCapability(free: Int, total: Int) {
+        let name = BleLink.shared.screenName
+        let key = name.isEmpty ? "default" : name
+        if key != lastDeviceName {
+            deviceManifest.load(device: key)
+            lastDeviceName = key
+        }
+        updateDeviceCacheStatus()
+        deviceCacheTick()
+    }
+
+    func onDeviceCacheLost() {
+        preloadPending = false; preloadSlot = -1; preloadKey = nil; preloadNode = nil
+        preloadBytes = 0; preloadWireDoneAt = nil; deletingSlot = nil
+        cacheDisplaySerial += 1; cacheDisplay = nil
+        updateDeviceCacheStatus()
+    }
+
+    private func pausePreload() {
+        preloadPending = false; preloadSlot = -1; preloadKey = nil; preloadNode = nil
+        preloadBytes = 0; preloadWireDoneAt = nil; deletingSlot = nil
+        BleLink.shared.cancelPreload()
+    }
+
+    private func deviceCacheTick() {
+        checkCacheTimeouts()
+        pumpDevicePreload()
+    }
+
+    private func checkCacheTimeouts() {
+        if let pending = cacheDisplay, Date().timeIntervalSince(pending.sentAt) > 2.5 {
+            cacheDisplayFailed(pending.slot, serial: pending.serial)
+            return
+        }
+        if preloadPending, preloadSlot >= 0 {
+            if BleLink.shared.bulkPending(type: Self.TYPE_CACHE, id: preloadSlot) {
+                if Date().timeIntervalSince(preloadStartedAt) > max(90.0, Double(preloadBytes) / 3000.0 + 30.0) {
+                    preloadTimedOut()
+                }
+            } else if preloadWireDoneAt == nil {
+                preloadWireDoneAt = Date()
+            } else if let wireDone = preloadWireDoneAt,
+                      Date().timeIntervalSince(wireDone) > max(12.0, Double(preloadBytes) / 4096.0 + 8.0) {
+                preloadTimedOut()
+            }
+        }
+        if deletingSlot != nil, Date().timeIntervalSince(cacheDeleteStartedAt) > 3.0 {
+            deletingSlot = nil
+            cacheCapacityBackoff = Date().addingTimeInterval(5)
+        }
+    }
+
+    private func pumpDevicePreload() {
+        guard enabled, let f = frame, let maps = offlineMaps,
+              BleLink.shared.isReady, BleLink.shared.cacheSupported,
+              UIApplication.shared.applicationState == .active,
+              !satMode, Settings.shared.theme != 11,
+              !preloadPending, deletingSlot == nil, cacheDisplay == nil,
+              !fetching, handoff.pending == nil, !BleLink.shared.realtimeBulkPending,
+              Date() >= cacheCapacityBackoff else { return }
+        let style = Settings.shared.theme
+        guard maps.style == style, maps.frame.id == f.id, maps.source == Settings.shared.mapSource else { return }
+        if lastDeviceName.isEmpty {
+            let name = BleLink.shared.screenName.isEmpty ? "default" : BleLink.shared.screenName
+            deviceManifest.load(device: name); lastDeviceName = name
+        }
+        let plan = maps.plan, ready = maps.baseReady
+        let progress = max(0, routeProgress)
+        let windowEnd = progress + deviceCacheWindowMeters
+        for (i, node) in plan.nodes.enumerated() {
+            if node.distance > windowEnd { break }
+            if node.distance < progress - 600 { continue }
+            if i >= ready.count || !ready[i] { continue }
+            // 优先整块（带建筑轮廓）包；建筑包还没准备好时先预载基础包，之后建筑包就绪会再补存一份
+            var wantBuildings = false, packet: Data?
+            if buildingMode, i < maps.ready.count, maps.ready[i] {
+                let bkey = nodeKey(frame: f, node: node, style: style, buildings: true)
+                if let p = RouteMapCache.shared.read(frame: f, source: maps.source, buildings: true, node: node, style: style),
+                   RasterPacket.valid(p), RasterPacket.isBuilding(p), let actual = DeviceRasterKey(packet: p), actual == bkey {
+                    wantBuildings = true; packet = p
+                }
+            }
+            if packet == nil {
+                let base = nodeKey(frame: f, node: node, style: style)
+                if let p = RouteMapCache.shared.read(frame: f, source: maps.source, buildings: false, node: node, style: style),
+                   RasterPacket.valid(p), !RasterPacket.isBuilding(p), let actual = DeviceRasterKey(packet: p), actual == base {
+                    packet = p
+                }
+            }
+            guard let packet = packet else { continue }
+            let key = wantBuildings ? nodeKey(frame: f, node: node, style: style, buildings: true) : nodeKey(frame: f, node: node, style: style)
+            if deviceManifest.contains(key) { continue }
+            if let until = preloadFailedAt[key], Date() < until { continue }
+            if !ensureCacheSpace(needed: packet.count, frameId: f.id, style: style, progress: progress) { return }
+            guard let slot = allocateCacheSlot() else {
+                evictCacheSlot(frameId: f.id, style: style, progress: progress)
+                return
+            }
+            preloadPending = true; preloadSlot = slot; preloadKey = key; preloadNode = node
+            preloadStyle = style; preloadBytes = packet.count
+            preloadStartedAt = Date(); preloadWireDoneAt = nil
+            MapPipelineTrace.event("cache-preload-start", ["type": Self.TYPE_CACHE, "id": slot, "bytes": packet.count, "style": style])
+            BleLink.shared.sendBulk(type: Self.TYPE_CACHE, id: slot, data: packet)
+            if !BleLink.shared.bulkPending(type: Self.TYPE_CACHE, id: slot) {
+                preloadFailedAt[key] = Date().addingTimeInterval(30)
+                preloadPending = false; preloadSlot = -1; preloadKey = nil; preloadNode = nil; preloadBytes = 0
+            }
+            return
+        }
+    }
+
+    private func ensureCacheSpace(needed: Int, frameId: Int, style: Int, progress: Double) -> Bool {
+        if BleLink.shared.cacheFreeBytes >= needed + deviceCacheReserveBytes { return true }
+        evictCacheSlot(frameId: frameId, style: style, progress: progress)
+        return false
+    }
+
+    private func allocateCacheSlot() -> Int? {
+        for slot in 0...255 where deviceManifest.entry(slot: slot) == nil && deletingSlot != slot && preloadSlot != slot {
+            return slot
+        }
+        return nil
+    }
+
+    private func evictionRank(_ e: DeviceCacheManifest.Entry, frameId: Int, style: Int, progress: Double) -> (Int, Double) {
+        if e.key.frame != frameId || e.style != style { return (0, e.lastUsed) }
+        if e.routeDistance < progress - 200 { return (1, e.lastUsed) }
+        return (2, e.lastUsed)
+    }
+
+    private func evictCacheSlot(frameId: Int, style: Int, progress: Double) {
+        guard deletingSlot == nil else { return }
+        var protected = Set<Int>()
+        if chunkFromDevice, chunkDeviceSlot >= 0 { protected.insert(chunkDeviceSlot) }
+        if let p = cacheDisplay { protected.insert(p.slot) }
+        if preloadSlot >= 0 { protected.insert(preloadSlot) }
+        let candidates = deviceManifest.entries.values.filter { !protected.contains($0.slot) }
+        guard let victim = candidates.min(by: { a, b in
+            let ra = evictionRank(a, frameId: frameId, style: style, progress: progress)
+            let rb = evictionRank(b, frameId: frameId, style: style, progress: progress)
+            return ra.0 != rb.0 ? ra.0 < rb.0 : ra.1 < rb.1
+        }) else {
+            cacheCapacityBackoff = Date().addingTimeInterval(30)
+            BleLink.shared.queryCacheSpace()
+            return
+        }
+        deletingSlot = victim.slot; cacheDeleteStartedAt = Date()
+        MapPipelineTrace.event("cache-delete-send", ["type": Self.TYPE_CACHE_DELETE_ACK, "id": victim.slot])
+        BleLink.shared.sendOnce("#MD,\(victim.slot)")
+    }
+
+    private func preloadAcknowledged(slot: Int) {
+        guard preloadPending, preloadSlot == slot, let key = preloadKey, let node = preloadNode else {
+            // 重复确认就忽略；预载被实时路径打断但设备已写完则删掉，避免留下无主文件
+            if deviceManifest.entry(slot: slot) == nil { BleLink.shared.sendOnce("#MD,\(slot)") }
+            return
+        }
+        let entry = DeviceCacheManifest.Entry(slot: slot, key: key, cx: node.x, cy: node.y, bytes: preloadBytes,
+            style: preloadStyle, routeDistance: node.distance, lastUsed: Date().timeIntervalSince1970)
+        deviceManifest.insert(entry)
+        BleLink.shared.adjustCacheFree(-preloadBytes)
+        let elapsed = max(0, Date().timeIntervalSince(preloadStartedAt))
+        preloadDoneCount += 1; preloadDoneBytes += preloadBytes; preloadDoneSeconds += elapsed
+        preloadFailedAt.removeValue(forKey: key)
+        MapPipelineTrace.event("cache-preload-done", ["type": Self.TYPE_CACHE, "id": slot, "bytes": preloadBytes, "seconds": elapsed])
+        preloadPending = false; preloadSlot = -1; preloadKey = nil; preloadNode = nil
+        preloadBytes = 0; preloadWireDoneAt = nil
+        updateDeviceCacheStatus()
+        deviceCacheTick()
+    }
+
+    private func preloadRejected(slot: Int) {
+        guard preloadPending, preloadSlot == slot else { return }
+        if let key = preloadKey { preloadFailedAt[key] = Date().addingTimeInterval(30) }
+        preloadPending = false; preloadSlot = -1; preloadKey = nil; preloadNode = nil
+        preloadBytes = 0; preloadWireDoneAt = nil
+        BleLink.shared.queryCacheSpace()
+        updateDeviceCacheStatus()
+        deviceCacheTick()
+    }
+
+    private func preloadTimedOut() {
+        BleLink.shared.cancelPreload()
+        if let key = preloadKey { preloadFailedAt[key] = Date().addingTimeInterval(30) }
+        preloadPending = false; preloadSlot = -1; preloadKey = nil; preloadNode = nil
+        preloadBytes = 0; preloadWireDoneAt = nil
+        BleLink.shared.queryCacheSpace()
+        updateDeviceCacheStatus()
+    }
+
+    private func cacheDeleteAcknowledged(slot: Int) {
+        if let removed = deviceManifest.remove(slot: slot) { BleLink.shared.adjustCacheFree(removed.bytes) }
+        if deletingSlot == slot { deletingSlot = nil }
+        updateDeviceCacheStatus()
+        deviceCacheTick()
+    }
+
+    private func tryDeviceDisplay(_ f: MapGeo.Frame, node: RouteMapPlan.Node) -> Bool {
+        guard !satMode, Settings.shared.theme != 11, BleLink.shared.isReady,
+              BleLink.shared.cacheSupported, !BleLink.shared.realtimeBulkPending else { return false }
+        let style = Settings.shared.theme
+        if haveChunk, chunkType == Self.TYPE_RASTER, !chunkSat, chunkAcked, chunkStyle == style,
+           abs(chunkCx - node.x) < 1, abs(chunkCy - node.y) < 1 { return true }
+        if haveChunk, !chunkAcked, abs(chunkCx - node.x) < 1, abs(chunkCy - node.y) < 1 { return false }
+        var key = nodeKey(frame: f, node: node, style: style)
+        var entry = deviceManifest.entry(forKey: key)
+        var complete = false
+        if buildingMode {
+            let bkey = nodeKey(frame: f, node: node, style: style, buildings: true)
+            if let bentry = deviceManifest.entry(forKey: bkey) {
+                key = bkey; entry = bentry; complete = true
+            }
+        }
+        guard let entry = entry else { return false }
+        if let p = cacheDisplay, p.key == key, p.slot == entry.slot { return true }
+        if fetching { workToken.cancel(); requestSerial += 1; fetching = false; fetchingBaseReady = false }
+        cacheDisplaySerial += 1
+        cacheDisplay = PendingCacheDisplay(serial: cacheDisplaySerial, slot: entry.slot, key: key, cx: node.x, cy: node.y,
+            node: node, style: style, bytes: entry.bytes, buildingsComplete: complete, sentAt: Date())
+        MapPipelineTrace.event("cache-hit-send", ["type": Self.TYPE_CACHE_SHOW_ACK, "id": entry.slot, "bytes": entry.bytes])
+        BleLink.shared.sendOnce("#MS,\(entry.slot)")
+        return true
+    }
+
+    private func cacheShowAcknowledged(slot: Int) {
+        guard let pending = cacheDisplay, pending.slot == slot else { return }
+        cacheDisplay = nil
+        cacheHits += 1
+        cacheDisplayFailures.removeValue(forKey: slot)
+        handoff.clear()
+        upgradeBase = nil
+        haveChunk = true
+        chunkBytes = nil
+        chunkRoadBytes = pending.bytes
+        chunkStyle = pending.style
+        chunkBuildingsComplete = pending.buildingsComplete
+        chunkCx = pending.cx; chunkCy = pending.cy
+        chunkSat = false
+        chunkType = Self.TYPE_RASTER
+        chunkFromDevice = true; chunkDeviceSlot = slot
+        nextChunkId = (nextChunkId + 1) & 0xFF
+        chunkId = nextChunkId
+        chunkAcked = true
+        confirmedCenter = (pending.cx, pending.cy)
+        lastRoofUpgradeProbe = .distantPast
+        status = "地图已就绪（设备缓存）"
+        chunkInfo = "地图块 #\(slot)：圆屏设备缓存，\(pending.bytes / 1024) KB"
+        deviceManifest.touch(slot: slot, at: Date().timeIntervalSince1970)
+        MapPipelineTrace.event("cache-hit-ack", ["type": Self.TYPE_CACHE_SHOW_ACK, "id": slot, "bytes": pending.bytes])
+        updateDeviceCacheStatus()
+        deviceCacheTick()
+    }
+
+    private func cacheDisplayRejected(slot: Int) {
+        guard let pending = cacheDisplay, pending.slot == slot else { return }
+        cacheDisplayFailed(slot, serial: pending.serial)
+    }
+
+    private func cacheDisplayFailed(slot: Int, serial: Int) {
+        guard let pending = cacheDisplay, pending.serial == serial, pending.slot == slot else { return }
+        cacheDisplay = nil
+        cacheDisplayFailuresTotal += 1
+        let failures = (cacheDisplayFailures[slot] ?? 0) + 1
+        cacheDisplayFailures[slot] = failures
+        if failures >= 2 {
+            deviceManifest.remove(slot: slot)
+            cacheDisplayFailures.removeValue(forKey: slot)
+            BleLink.shared.sendOnce("#MD,\(slot)")
+        }
+        MapPipelineTrace.event("cache-hit-failed", ["type": Self.TYPE_CACHE_SHOW_ACK, "id": slot])
+        updateDeviceCacheStatus()
+        if let f = frame {
+            let served = useCachedMap(f, node: pending.node, allowDevice: false)
+            if !served, canCapture, !fetching {
+                fetchChunk(f, pending.node.x, pending.node.y, node: pending.node)
+            } else if !served, !canCapture, !fetching {
+                status = "此处底图尚未缓存，保留已有地图；回前台补充"
+            }
+        }
+        deviceCacheTick()
+    }
+
+    func onNack(type: Int, id: Int) {
+        if type == Self.TYPE_CACHE { preloadRejected(slot: id) }
+        else if type == Self.TYPE_CACHE_SHOW_ACK { cacheDisplayRejected(slot: id) }
+        else if type == Self.TYPE_CACHE_DELETE_ACK {
+            if deletingSlot == id { deletingSlot = nil }
+            cacheCapacityBackoff = Date().addingTimeInterval(5)
+            deviceCacheTick()
+        }
+    }
+
     var infoText: String {
         if !enabled { return "小地图已关闭" }
-        return "\(status)\n\(chunkInfo)\(chunkAcked ? "（圆屏已确认）" : "")\n\(routeInfo)\(routeAcked ? "（圆屏已确认）" : "")\n\(offlineStatus)"
+        return "\(status)\n\(chunkInfo)\(chunkAcked ? "（圆屏已确认）" : "")\n\(routeInfo)\(routeAcked ? "（圆屏已确认）" : "")\n\(offlineStatus)\n\(deviceCacheStatus)"
     }
 }
 

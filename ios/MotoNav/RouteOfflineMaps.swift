@@ -20,7 +20,8 @@ final class RouteOfflineMaps {
     private let currentSpeed: () -> Int
     private let onReady: (RouteMapPlan.Node) -> Void
     private let onStatus: (String) -> Void
-    private var ready: [Bool], baseReady: [Bool]
+    private(set) var ready: [Bool]
+    private(set) var baseReady: [Bool]
     private var target = 0, display = 0, busy = false
     private var retryAt:[Date]
     private var timer: Timer?

@@ -13,6 +13,9 @@ struct BleBulkWriteQueue {
         (inFlight?.type == type && inFlight?.id == id) || parts.contains{$0.type==type && $0.id==id}
     }
     var canStart: Bool { inFlight == nil && !parts.isEmpty }
+    func hasData(types: Set<Int>) -> Bool {
+        (inFlight.map { types.contains($0.type) } ?? false) || parts.contains { types.contains($0.type) }
+    }
     var queuedCount: Int { parts.count }
     func payloadRemaining(type:Int,id:Int)->Int {
         let queued=parts.filter{$0.type==type && $0.id==id}.reduce(0){$0+max(0,$1.data.count-15)}

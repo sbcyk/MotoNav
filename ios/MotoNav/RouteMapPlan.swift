@@ -271,3 +271,83 @@ enum RouteMapPreparationPolicy {
         return nil
     }
 }
+
+/// 圆屏 ffat 里地图块的键：直接取栅格包头 16 字节（frame,x0,y0,w,h,mm|flags）。
+struct DeviceRasterKey: Codable, Hashable {
+    let frame: Int, x0: Int, y0: Int, w: Int, h: Int, flags: Int
+    init(frame: Int, x0: Int, y0: Int, w: Int, h: Int, flags: Int) {
+        self.frame = frame; self.x0 = x0; self.y0 = y0; self.w = w; self.h = h; self.flags = flags
+    }
+    init?(packet: Data) {
+        guard packet.count >= 16 else { return nil }
+        let b = [UInt8](packet)
+        self.init(frame: RasterPacket.u16(b, 0), x0: RasterPacket.i32(b, 2), y0: RasterPacket.i32(b, 6),
+                  w: RasterPacket.u16(b, 10), h: RasterPacket.u16(b, 12), flags: RasterPacket.u16(b, 14))
+    }
+}
+
+/// 手机侧保存的圆屏预载清单：槽号 → 键、中心、字节数、最近使用。
+/// 圆屏只按槽号存取文件，清单丢了仍可走实时路径；旧固件不上报能力时完全不启用。
+final class DeviceCacheManifest {
+    struct Entry: Codable {
+        var slot: Int
+        var key: DeviceRasterKey
+        var cx: Double, cy: Double
+        var bytes: Int
+        var style: Int
+        var routeDistance: Double
+        var lastUsed: Double
+    }
+    private(set) var entries: [Int: Entry] = [:]
+    private(set) var byKey: [DeviceRasterKey: Int] = [:]
+    private var deviceKey = ""
+    private var loaded = false
+    private let root: URL
+    init(root: URL? = nil) {
+        self.root = root ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("device_map_cache", isDirectory: true)
+    }
+    private func url(_ device: String) -> URL {
+        let safe = device.map { ch -> String in
+            (ch.isLetter || ch.isNumber || ch == "-" || ch == "_") ? String(ch) : "_"
+        }.joined()
+        return root.appendingPathComponent((safe.isEmpty ? "default" : safe) + ".json")
+    }
+    func load(device: String) {
+        if loaded && device == deviceKey { return }
+        deviceKey = device; loaded = true
+        entries = [:]; byKey = [:]
+        guard let data = try? Data(contentsOf: url(device)),
+              let list = try? JSONDecoder().decode([Entry].self, from: data) else { return }
+        for entry in list where (0...255).contains(entry.slot) && byKey[entry.key] == nil && entries[entry.slot] == nil {
+            entries[entry.slot] = entry; byKey[entry.key] = entry.slot
+        }
+    }
+    var totalBytes: Int { entries.values.reduce(0) { $0 + $1.bytes } }
+    func entry(forKey key: DeviceRasterKey) -> Entry? { byKey[key].flatMap { entries[$0] } }
+    func contains(_ key: DeviceRasterKey) -> Bool { byKey[key] != nil }
+    func entry(slot: Int) -> Entry? { entries[slot] }
+    func touch(slot: Int, at now: Double) {
+        guard var e = entries[slot] else { return }
+        e.lastUsed = now; entries[slot] = e; save()
+    }
+    @discardableResult
+    func insert(_ entry: Entry) -> Entry? {
+        if let old = entries[entry.slot] { byKey.removeValue(forKey: old.key) }
+        if let oldSlot = byKey[entry.key], oldSlot != entry.slot { entries.removeValue(forKey: oldSlot) }
+        entries[entry.slot] = entry; byKey[entry.key] = entry.slot; save()
+        return entry
+    }
+    func remove(slot: Int) -> Entry? {
+        guard let old = entries.removeValue(forKey: slot) else { return nil }
+        if byKey[old.key] == slot { byKey.removeValue(forKey: old.key) }
+        save()
+        return old
+    }
+    func save() {
+        do {
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            let data = try JSONEncoder().encode(entries.values.sorted { $0.slot < $1.slot })
+            try data.write(to: url(deviceKey), options: .atomic)
+        } catch { /* 清单只是复用提示，写失败不阻断导航 */ }
+    }
+}

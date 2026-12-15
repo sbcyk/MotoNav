@@ -38,9 +38,13 @@ final class BleLink: NSObject, ObservableObject {
     @Published private(set) var verified = false
     private var buildingProbe = BleCapabilityProbe()
     private var buildingQueries: Int { buildingProbe.attempts }
+    private var cacheProbe = BleCapabilityProbe()
     private var batteryProbe = BleCapabilityProbe()
     private var txNotifyReady = false
     @Published private(set) var buildingsSupported = false
+    @Published private(set) var cacheSupported = false
+    @Published private(set) var cacheFreeBytes = 0
+    @Published private(set) var cacheTotalBytes = 0
     @Published var isReady = false
     @Published var sentCount = 0
     @Published var lastSent = ""
@@ -103,6 +107,7 @@ final class BleLink: NSObject, ObservableObject {
             self?.syncPhoneClock()
             self?.checkConnectionSetup()
             self?.requestBuildingCapability()
+            self?.requestCacheCapability()
             self?.requestBatteryInfo()
             MusicBridge.shared.syncLyrics()
             MusicBridge.shared.pollMetadata()
@@ -193,6 +198,8 @@ final class BleLink: NSObject, ObservableObject {
         screenName=p.name ?? "MotoNav";screenBattery=nil;screenCharging=false
         batteryProbe.reset()
         buildingsSupported = false
+        cacheSupported = false; cacheFreeBytes = 0; cacheTotalBytes = 0; cacheProbe.reset()
+        MapFeeder.shared.onDeviceCacheLost()
         mediaHIDSupported = false; mediaHIDReady = false; mediaHIDMode = false; mediaLyricsSupported = false; mediaLyricsActive = false; mediaAMSControls = 0; verified = false; buildingProbe.reset()
         MusicBridge.shared.resetAMS()
         peripheral = p
@@ -229,6 +236,10 @@ final class BleLink: NSObject, ObservableObject {
     private func requestBuildingCapability() {
         guard buildingProbe.next(ready: isReady && txNotifyReady, supported: buildingsSupported, now: Date().timeIntervalSinceReferenceDate) else { return }
         sendOnce("#GB?")
+    }
+    private func requestCacheCapability() {
+        guard cacheProbe.next(ready: isReady && txNotifyReady, supported: cacheSupported, now: Date().timeIntervalSinceReferenceDate) else { return }
+        sendOnce("#MC?")
     }
 
     func retryBuildingCapability() { buildingProbe.reset(); requestBuildingCapability() }
@@ -384,6 +395,8 @@ final class BleLink: NSObject, ObservableObject {
     func sendBulk(type: Int, id: Int, data: Data) {
         guard isReady else { return }
         if type==3,bulkPending(type:type,id:id) {return}
+        // 实时地图/路线优先：发实时大块前，把尚未发完的预载大块撤下（断点续传按整块重发）
+        if type != MapFeeder.TYPE_CACHE { bulkQ.cancel(types:[MapFeeder.TYPE_CACHE]) }
         let payload = maxWrite - BULK_HEADER
         if payload < 100 { return }                     // 没协商到大数据包就不发
         let parts = (data.count + payload - 1) / payload
@@ -412,9 +425,13 @@ final class BleLink: NSObject, ObservableObject {
 
     /// 还有大块数据没发完
     var bulkPending: Bool {bulkQ.hasData || (mapReceipt.current.map{mapReceipt.blocks(id:$0.id,now:ProcessInfo.processInfo.systemUptime)} ?? false)}
+    var realtimeBulkPending: Bool {bulkQ.hasData(types:[1,2,3,4]) || (mapReceipt.current.map{mapReceipt.blocks(id:$0.id,now:ProcessInfo.processInfo.systemUptime)} ?? false)}
     func bulkPending(type:Int,id:Int)->Bool {
         bulkQ.contains(type:type,id:id) || (type==3 && mapReceipt.blocks(id:id,now:ProcessInfo.processInfo.systemUptime))
     }
+    func cancelPreload() { bulkQ.cancel(types:[MapFeeder.TYPE_CACHE]) }
+    func adjustCacheFree(_ delta: Int) { cacheFreeBytes = max(0, cacheFreeBytes + delta) }
+    func queryCacheSpace() { guard isReady else { return }; sendOnce("#MC?") }
     func cancelMapTransfers() {bulkQ.cancel(types:[1,3]);mapReceipt.reset();mapMeter.cancel()}
     func mapPayloadRemaining(id:Int)->Int {bulkQ.payloadRemaining(type:3,id:id)}
     @Published var bulkKB = 0                         // 累计发了多少 KB 地图数据（调试用）
@@ -579,6 +596,7 @@ final class BleLink: NSObject, ObservableObject {
         bulkQ.reset(); bulkBarrier.reset(); bulkWriteSerial += 1
         mapReceipt.reset();mapMeter.reset();lastWasCommand=false
         requestBatteryInfo()                            // 电量：连上就问，别等圆屏 60 秒心跳
+        requestCacheCapability()
         if let b = lastState["#b"] { enqueue("#b", Data(b.utf8)) }
         for k in stateOrder where k != "#b" { if let v = lastState[k] { enqueue(k, Data(v.utf8)) } }
         for (slot, img) in lastImg { enqueueImage(slot: slot, w: img.w, h: img.h, data: img.data) }
@@ -594,7 +612,7 @@ final class BleLink: NSObject, ObservableObject {
 extension BleLink: CBCentralManagerDelegate, CBPeripheralDelegate {
     func centralManagerDidUpdateState(_ c: CBCentralManager) {
         if c.state != .poweredOn {
-            isReady = false; txNotifyReady = false; buildingsSupported = false; mediaHIDSupported = false; mediaHIDReady = false; mediaHIDMode = false; mediaLyricsSupported = false; mediaLyricsActive = false; mediaAMSControls = 0; verified = false; buildingProbe.reset(); batteryProbe.reset()
+            isReady = false; txNotifyReady = false; buildingsSupported = false; cacheSupported = false; cacheFreeBytes = 0; cacheTotalBytes = 0; cacheProbe.reset(); mediaHIDSupported = false; mediaHIDReady = false; mediaHIDMode = false; mediaLyricsSupported = false; mediaLyricsActive = false; mediaAMSControls = 0; verified = false; buildingProbe.reset(); batteryProbe.reset(); MapFeeder.shared.onDeviceCacheLost()
             failControlWrites()
         MusicBridge.shared.resetAMS()
         }
@@ -632,6 +650,7 @@ extension BleLink: CBCentralManagerDelegate, CBPeripheralDelegate {
         guard p === peripheral else { return }
         status = "连接失败，重试中…"
         mediaHIDSupported = false; mediaHIDReady = false; mediaHIDMode = false; mediaLyricsSupported = false; mediaLyricsActive = false; mediaAMSControls = 0; verified = false; buildingProbe.reset(); txNotifyReady = false
+        cacheSupported = false; cacheFreeBytes = 0; cacheTotalBytes = 0; cacheProbe.reset(); MapFeeder.shared.onDeviceCacheLost()
         MusicBridge.shared.resetAMS()
         isReady = false
         failControlWrites()
@@ -651,6 +670,7 @@ extension BleLink: CBCentralManagerDelegate, CBPeripheralDelegate {
         bulkQ.reset(); bulkBarrier.reset(); bulkWriteSerial += 1
         mapReceipt.reset();mapMeter.reset();lastWasCommand=false
         buildingsSupported = false
+        cacheSupported = false; cacheFreeBytes = 0; cacheTotalBytes = 0; cacheProbe.reset(); MapFeeder.shared.onDeviceCacheLost()
         batteryProbe.reset()
         mediaHIDSupported = false; mediaHIDReady = false; mediaHIDMode = false; mediaLyricsSupported = false; mediaLyricsActive = false; mediaAMSControls = 0; verified = false; buildingProbe.reset(); txNotifyReady = false
         MusicBridge.shared.resetAMS()
@@ -716,7 +736,7 @@ extension BleLink: CBCentralManagerDelegate, CBPeripheralDelegate {
         guard let raw = String(data: d, encoding: .utf8) else { return }
         let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if BleAuthenticatedReply.accepts(s), !verified {
-            verified = true; syncPhoneClock(force:true); buildingProbe.reset(); requestBuildingCapability(); batteryProbe.reset(); requestBatteryInfo(); Settings.shared.pushAll(); MapFeeder.shared.resendAll()
+            verified = true; syncPhoneClock(force:true); buildingProbe.reset(); requestBuildingCapability(); cacheProbe.reset(); requestCacheCapability(); batteryProbe.reset(); requestBatteryInfo(); Settings.shared.pushAll(); MapFeeder.shared.resendAll()
         }
         if s == "U,1" {return}
         if s == "CAP,HID,1" {
@@ -733,6 +753,15 @@ extension BleLink: CBCentralManagerDelegate, CBPeripheralDelegate {
             return
         }
         let parts = s.split(separator: ",").map(String.init)
+        if parts.first == "CAP", parts.count >= 5, parts[1] == "MC", parts[2] == "1",
+           let free = Int(parts[3]), let total = Int(parts[4]), free >= 0, total > 0 {
+            cacheFreeBytes = free; cacheTotalBytes = total
+            if !cacheSupported { MapPipelineTrace.event("cache-capability", ["bytes": free]) }
+            cacheSupported = true
+            cacheProbe.reset()
+            MapFeeder.shared.onDeviceCacheCapability(free: free, total: total)
+            return
+        }
         if parts.first == "V",parts.count>=3 {
             screenBattery=Int(parts[1]).flatMap{(0...100).contains($0) ? $0:nil}
             screenCharging=parts[2]=="1"
@@ -748,6 +777,11 @@ extension BleLink: CBCentralManagerDelegate, CBPeripheralDelegate {
         if parts.first == "HID", parts.count == 3 {
             mediaHIDMode = parts[1] == "1"; mediaHIDReady = parts[2] == "1"
             MusicBridge.shared.refresh(force: true); return
+        }
+        if parts.first == "N", parts.count >= 3, let t = Int(parts[1]), let id = Int(parts[2]) {
+            MapPipelineTrace.event("map-nack", ["type": t, "id": id])
+            MapFeeder.shared.onNack(type: t, id: id)
+            return
         }
         if parts.first == "K", parts.count >= 3, let t = Int(parts[1]), let id = Int(parts[2]) {
             MapPipelineTrace.event("map-receipt",["type":t,"id":id])

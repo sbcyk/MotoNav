@@ -114,6 +114,18 @@ void handleText(const String &m) {
   }
   if (m == "#AMS?") { appleMedia.resend(); return; }
   if (m == "#GB?") { pendingBuildingCapability=true; return; }
+  // v2.10 设备端地图块缓存：查能力/空间、显示槽、删槽（旧固件收到 # 指令会安全忽略）
+  if (m == "#MC?") { pendingCacheAck = cacheCapabilityReply(); return; }
+  if (m.startsWith("#MS,")) {
+    int slot = m.substring(4).toInt();
+    if (!cacheShowSlot(slot)) pendingCacheAck = "N,6," + String(slot);
+    return;
+  }
+  if (m.startsWith("#MD,")) {
+    int slot = m.substring(4).toInt();
+    pendingCacheAck = String(cacheDeleteSlot(slot) ? "K,7," : "N,7,") + String(slot);
+    return;
+  }
   if (m.startsWith("#ZACK,")) {
     if (hidMusicMode) return;
     musicAck = constrain(m.substring(6).toInt(), 0, 5);

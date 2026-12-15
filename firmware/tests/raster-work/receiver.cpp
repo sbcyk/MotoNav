@@ -12,8 +12,10 @@ static void check(bool ok,const char *why){++checks;if(!ok){fprintf(stderr,"FAIL
 static std::string String(int n){return std::to_string(n);}
 static int32_t rd32(const uint8_t *p){return rasterI32(p);}
 struct Bulk {int id=-1,parts=0,got=0;uint32_t total=0,cap=400000;bool done=false;uint8_t *buf=nullptr;uint8_t mask[512]={};};
-Bulk bulks[5];
-std::string pendingAck;
+Bulk bulks[6];
+std::string pendingAck,pendingCacheAck;
+bool cacheStoreActive=false;
+bool cacheStartStore(int,const uint8_t*,uint32_t){return false;}
 constexpr size_t RASTER_BUF_BYTES=720000;
 constexpr uint32_t RASTER_MAX_PX=1440000;
 bool rasterBackValid=true,rasterBuildingCarryOn=true,bleConnected=true,bleAuthed=true,navDirty=false;
@@ -47,7 +49,7 @@ static std::vector<uint8_t> send(const std::vector<uint8_t>&p,int id,int type=3,
 }
 int main(){
  std::vector<uint8_t>a(720000,0x44),b(720000,0xa5),packets(400000),other(400000);
- rasterBuf=a.data();rasterBackBuf=b.data();for(int kind=1;kind<=4;kind++)bulks[kind].buf=kind==3?packets.data():other.data();
+ rasterBuf=a.data();rasterBackBuf=b.data();for(int kind=1;kind<=5;kind++)bulks[kind].buf=kind==3?packets.data():other.data();
  visible.frame=73;visible.width=visible.height=1200;visible.blocksWide=75;visible.bytes=720000;visible.mm=2000;visible.buildings=true;
  auto p=packet();const auto original=a;
  auto last=send(p,1);check(pendingRasterWork.active&&!bulks[3].done&&pendingAck.empty(),"complete wire packet schedules work without early ACK");
