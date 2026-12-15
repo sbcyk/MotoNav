@@ -35,6 +35,8 @@
 		20C19A3E34FEE42B5331ACD1 /* AmapCaptureHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB643DCAF97E834DC966F034 /* AmapCaptureHost.swift */; };
 		2BE708CDA17F126F0E27F811 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B4B241FAB7374DB0A879A3A8 /* Assets.xcassets */; };
 		2C0E2324BEFFCA8D7C459401 /* KeySetupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE44A165E6289D60C1AAA464 /* KeySetupView.swift */; };
+		D4E5F60718293A4B5C6D7E8F /* TencentProbeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5F60718293A4B5C6D7E8F90 /* TencentProbeView.swift */; };
+		A1B2C3D4E5F60718293A4B5C /* TencentProbe.m in Sources */ = {isa = PBXBuildFile; fileRef = B2C3D4E5F60718293A4B5C6D /* TencentProbe.m */; };
 		2E32750F8C17EB28CFB67AAC /* TextImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = A40A9BADB71E11A51F582DB7 /* TextImage.swift */; };
 		34A5FC8DDF351DDDD344A543 /* MapFeeder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E513753F4C1CA0A1F4CB5D2 /* MapFeeder.swift */; };
 		368AB74EB99CA2BEB7ACF4A1 /* RotationDial.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EE462D653E9ED026BF21072 /* RotationDial.swift */; };
@@ -155,6 +157,9 @@
 		CE47CC0D351EABDC9EEE6D04 /* RasterProcessing.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RasterProcessing.swift; sourceTree = "<group>"; };
 		DDA756375F325C135F891386 /* LyricsDisplaySync.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LyricsDisplaySync.swift; sourceTree = "<group>"; };
 		DE44A165E6289D60C1AAA464 /* KeySetupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeySetupView.swift; sourceTree = "<group>"; };
+		B2C3D4E5F60718293A4B5C6D /* TencentProbe.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = TencentProbe.m; sourceTree = "<group>"; };
+		C3D4E5F60718293A4B5C6D7E /* TencentProbe.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = TencentProbe.h; sourceTree = "<group>"; };
+		E5F60718293A4B5C6D7E8F90 /* TencentProbeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TencentProbeView.swift; sourceTree = "<group>"; };
 		EE31CD52BB437EC6897ED9AD /* Pods-MotoNav.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-MotoNav.release.xcconfig"; path = "Target Support Files/Pods-MotoNav/Pods-MotoNav.release.xcconfig"; sourceTree = "<group>"; };
 		FB643DCAF97E834DC966F034 /* AmapCaptureHost.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AmapCaptureHost.swift; sourceTree = "<group>"; };
 		F78D5BA9B14F846A2B253F95 /* AppTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppTheme.swift; sourceTree = "<group>"; };
@@ -272,6 +277,9 @@
 				AE7AAFBACF833389CA4D8ABF /* NaviScreen.swift */,
 				897E512FD4DCDA4C4D4FBDB4 /* ContentView.swift */,
 				DE44A165E6289D60C1AAA464 /* KeySetupView.swift */,
+				C3D4E5F60718293A4B5C6D7E /* TencentProbe.h */,
+				B2C3D4E5F60718293A4B5C6D /* TencentProbe.m */,
+				E5F60718293A4B5C6D7E8F90 /* TencentProbeView.swift */,
 				2EE462D653E9ED026BF21072 /* RotationDial.swift */,
 				B4B241FAB7374DB0A879A3A8 /* Assets.xcassets */,
 				AE986FABCE46D794A926A66C /* Info.plist */,
@@ -503,6 +511,8 @@
 				85BAD995920011487F9F6FE0 /* NaviScreen.swift in Sources */,
 				AE251B726FE056E18C8D9EEB /* ContentView.swift in Sources */,
 				2C0E2324BEFFCA8D7C459401 /* KeySetupView.swift in Sources */,
+				D4E5F60718293A4B5C6D7E8F /* TencentProbeView.swift in Sources */,
+				A1B2C3D4E5F60718293A4B5C /* TencentProbe.m in Sources */,
 				368AB74EB99CA2BEB7ACF4A1 /* RotationDial.swift in Sources */,
 				D5BE622C01F486F6A26CC504 /* MusicBridge.swift in Sources */,
 				F336897359EC15D9BD17B152 /* CruiseIdleTimer.swift in Sources */,

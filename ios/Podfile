@@ -2,10 +2,17 @@
 # 高德导航（自带 3D 地图）+ 高德搜索
 platform :ios, '15.0'
 
+# 腾讯导航 SDK 在 TencentLBS 自己的 spec 仓库里；写了 source 之后官方源（CDN）也要一起写，不然高德找不到
+source 'https://cdn.cocoapods.org/'
+source 'https://github.com/TencentLBS/Specs.git'
+
 target 'MotoNav' do
   use_frameworks!
   pod 'AMapNavi'
   pod 'AMapSearch'
+  # 腾讯红绿灯验证（tencent-probe 分支临时加，验证完删）
+  pod 'TencentNavKit-XC', '7.11.1'
+  pod 'libwebp'
 end
 
 post_install do |installer|

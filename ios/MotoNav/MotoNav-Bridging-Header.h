@@ -8,3 +8,5 @@
 #import <MAMapKit/MAMapKit.h>
 #endif
 #import <AMapSearchKit/AMapSearchKit.h>
+// 腾讯红绿灯验证用的探针（TencentProbe.m 里才 import 腾讯 SDK，Swift 只看到这个头）
+#import "TencentProbe.h"

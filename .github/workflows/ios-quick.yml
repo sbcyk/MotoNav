@@ -51,10 +51,13 @@ jobs:
       - name: Install CocoaPods 1.16.2
         run: sudo gem install cocoapods -v 1.16.2 --no-document
 
-      - name: pod install (deployment)
+      - name: pod install
         timeout-minutes: 12
         working-directory: ios
-        run: pod _1.16.2_ install --deployment
+        # tencent-probe 分支：Podfile 加了 TencentNavKit，Windows 本机没法重生 Podfile.lock，
+        # 这里去掉 --deployment 让 CI 直接解析；跑完把 Podfile.lock 从 artifact 拿回来提交。
+        # 合并回 main 后恢复成 pod _1.16.2_ install --deployment
+        run: pod _1.16.2_ install
 
       - name: Save CocoaPods cache
         # 命中缓存时不能再存一次：同 key 重复保存会报 "cache already exists" 并让整个 job 失败
@@ -92,5 +95,6 @@ jobs:
             output/ios/*.ipa
             output/ios/SHA256SUMS.txt
             build-ios.log
+            ios/Podfile.lock
           if-no-files-found: warn
           retention-days: 15

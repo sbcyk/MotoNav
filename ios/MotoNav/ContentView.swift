@@ -394,6 +394,7 @@ struct ContentView: View {
                     case .general:
                         // 密钥缺了搜索和导航都用不了，放在最前；从导航页跳过来落地就能填
                         keyCard
+                        TencentProbeCard()      // 腾讯红绿灯验证（临时，验证完删）
                         appearanceCard
                         themePackCard
                         layoutCard
