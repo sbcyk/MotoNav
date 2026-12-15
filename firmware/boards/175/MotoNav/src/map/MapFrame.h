@@ -89,7 +89,7 @@ void drawMapFrame() {
   if (!cruiseOn && routeN > 1 && routeFrame == posFrame) {
     updateRouteProgress(cx, cy);
     float split = routeProg >= 0 ? routeProg : 0;
-    float w0 = fmaxf(6, 13 * wk), w1 = fmaxf(4, 9 * wk);
+    float w0 = fmaxf(6, 9 * wk), w1 = fmaxf(4, 6 * wk);   // 路线条收细，避免盖住清晰化后的卫星底图
     if (split > 0 && trailMode == 1)
       drawRouteRange(0, split, cx, cy, sc, cs, sn, viewR, w0 * 0.8f, w1 * 0.75f, TH.done2, TH.done);
     drawRouteRange(split, (float)(routeN - 1), cx, cy, sc, cs, sn, viewR, w0, w1, C_ROUTE2, C_ROUTE);

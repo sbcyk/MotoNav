@@ -2,38 +2,22 @@ import Foundation
 
 struct RasterResult { let bytes: Data; let tiles: Int; let fromCache: Int }
 enum SatelliteRaster {
-    static let SAT_MPP=3.5
+    // 800×800 覆盖 1400 米（半边长 700 米），每像素 1.75 米；实测 18 个城区/郊区
+    // 压缩后最大 419,811 字节（480,000 上限内）。
+    static let SAT_MPP=1.75
+    static let HALF=700.0
+    static let SIZE=800
     static func encode(_ f: MapGeo.Frame,cx: Double,cy: Double,half: Double,raw: [UInt32],
                        shouldCancel: () -> Bool) throws -> RasterResult {
         if shouldCancel() { throw MapProcessingError.cancelled }
         let n=Int((2*half/SAT_MPP).rounded())
         guard n>=16, raw.count==n*n else { throw MapProcessingError.invalid("高德卫星图尺寸不正确") }
         let x0=Int((cx-half).rounded()),y0=Int((cy+half).rounded())
-        let R=raw.map { Int(($0 >> 16) & 255) },G=raw.map { Int(($0 >> 8) & 255) },B=raw.map { Int($0 & 255) }
-        // 3×3 模糊
-        func blur(_ a: [Int]) -> [Int] {
-            var o = [Int](repeating: 0, count: n * n)
-            for j in 0..<n {
-                for i in 0..<n {
-                    var sum = 0, cnt = 0
-                    for dj in -1...1 {
-                        let jj = j + dj
-                        if jj < 0 || jj >= n { continue }
-                        for di in -1...1 {
-                            let ii = i + di
-                            if ii < 0 || ii >= n { continue }
-                            sum += a[jj * n + ii]; cnt += 1
-                        }
-                    }
-                    o[j * n + i] = sum / cnt
-                }
-            }
-            return o
-        }
-        let r1 = blur(R), g1 = blur(G), b1 = blur(B)
+        // 不再做 3×3 模糊：直接保留影像边缘，16 色/RLE 体积仍在上限内
+        let r1=raw.map { Int(($0 >> 16) & 255) },g1=raw.map { Int(($0 >> 8) & 255) },b1=raw.map { Int($0 & 255) }
         // k 均值找 16 种颜色：先按亮度排序均匀取 16 个起点，迭代 10 轮
         var rng = SeededRandom(seed: 7)
-        let S = min(6000, n * n)
+        let S = min(12000, n * n)
         let sIdx = (0..<S).map { _ in rng.next(n * n) }
         let sorted = sIdx.sorted { r1[$0] * 3 + g1[$0] * 6 + b1[$0] < r1[$1] * 3 + g1[$1] * 6 + b1[$1] }
         let K = 16

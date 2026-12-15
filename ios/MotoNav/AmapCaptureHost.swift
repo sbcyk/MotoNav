@@ -22,7 +22,7 @@ final class AmapCaptureHost: NSObject {
     private var timer: Timer?
     private var observer: NSObjectProtocol?
     private var satelliteCapture=false
-    private var mpp: Double { satelliteCapture ? 3.5 : Double(RasterPacket.mmPerPixel) / 1000 }
+    private var mpp: Double { satelliteCapture ? SatelliteRaster.SAT_MPP : Double(RasterPacket.mmPerPixel) / 1000 }
 
     func attach(_ view: UIView) {
         container = view
@@ -90,7 +90,7 @@ final class AmapCaptureHost: NSObject {
             let id = serial
             // Native style keeps the SDK's own building layer; Vice City uses its separate extraction pass.
             m.isShowsBuildings = style == 0; m.rotationDegree = 0; m.cameraDegree = n == 600 ? 0.05 : 0
-            let margin = n == 600 ? 20.0 : 100.0
+            let margin = 20.0   // 所有底图/卫星/建筑档统一 20 米留边，提高取图级别
             let north = frame.lat(Double(y) + margin), south = frame.lat(Double(y) - Double(n)*self.mpp - margin)
             let west = frame.lng(Double(x) - margin), east = frame.lng(Double(x) + Double(n)*self.mpp + margin)
             let nw = MAMapPointForCoordinate(CLLocationCoordinate2D(latitude: north, longitude: west))

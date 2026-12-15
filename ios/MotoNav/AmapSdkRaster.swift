@@ -41,8 +41,8 @@ enum AmapSdkRaster {
                 throw error
             }
         }
-        let half = satellite ? 700.0 : RasterPacket.halfMeters
-        let n = satellite ? 400 : RasterPacket.size, x = Int((cx - half).rounded()), y = Int((cy + half).rounded())
+        let half = satellite ? SatelliteRaster.HALF : RasterPacket.halfMeters
+        let n = satellite ? SatelliteRaster.SIZE : RasterPacket.size, x = Int((cx - half).rounded()), y = Int((cy + half).rounded())
         let roads:[UInt8],base:Data
         if includeBuildings,!satellite,style==1,let cached=preparedBase,
            RasterPacket.valid(cached,frame:f.id,x:x,y:y),!RasterPacket.isBuilding(cached),
