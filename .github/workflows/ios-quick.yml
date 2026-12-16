@@ -24,7 +24,7 @@ concurrency:
 
 jobs:
   ipa:
-    runs-on: macos-14          # 2026-12-16：macos-15 连续 6 次排队 15 分钟无 runner 被取消，先换 macos-14
+    runs-on: macos-15-intel    # 2026-12-16：macos-15(arm64) 连续排队 15 分钟无 runner；macos-14 已退役立即取消，改试 x64 池
     timeout-minutes: 30
 
     steps:
