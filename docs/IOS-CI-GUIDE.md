@@ -105,7 +105,7 @@ Actions → 左侧 `iOS Quick Build (unsigned IPA)` → 右侧 `Run workflow` �
 | 现象 | 原因 / 处理 |
 |---|---|
 | Actions 页看不到 `iOS Quick Build`，或点了没反应 | 工作流被禁用或未注册。去 Actions 页面左侧确认它的状态，`...` 里可以 `Enable workflow` |
-| `macos-26` label 报错 | 改成 `macos-15`，或抄官方 workflow 里的 label |
+| runner 排队 15 分钟被取消 / 立刻 cancel | 2026-12-16 实测：`macos-15`(arm64) 可能一直排不到，`macos-14` 已退役立即取消；`ios-quick` 现用 `macos-15-intel`（x64）可正常分配 |
 | `pod install --deployment` 失败 | `Podfile.lock` 与 `Podfile` 不一致。本地改过 Podfile 要同步提交 lock；实在不行临时改成 `pod install`（会改 lock，注意别提交） |
 | 高德 SDK 下载慢/超时 | 首次构建常见，缓存命中后就快了；重跑一次通常能过 |
 | 超时 40 分钟不够 | 官方 workflow 已设 40 分钟；精简版 30 分钟。首次冷缓存可能接近上限 |
