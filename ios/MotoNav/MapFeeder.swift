@@ -728,7 +728,7 @@ final class MapFeeder: ObservableObject {
 
     private func checkCacheTimeouts() {
         if let pending = cacheDisplay, Date().timeIntervalSince(pending.sentAt) > 2.5 {
-            cacheDisplayFailed(pending.slot, serial: pending.serial)
+            cacheDisplayFailed(slot: pending.slot, serial: pending.serial)
             return
         }
         if preloadPending, preloadSlot >= 0 {
@@ -952,7 +952,7 @@ final class MapFeeder: ObservableObject {
 
     private func cacheDisplayRejected(slot: Int) {
         guard let pending = cacheDisplay, pending.slot == slot else { return }
-        cacheDisplayFailed(slot, serial: pending.serial)
+        cacheDisplayFailed(slot: slot, serial: pending.serial)
     }
 
     private func cacheDisplayFailed(slot: Int, serial: Int) {
