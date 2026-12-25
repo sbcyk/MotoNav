@@ -71,6 +71,7 @@
 		B57B31A65CFD4E0C83913744 /* MapSampleReport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 090501FEBA7A432B93BD00AB; };
 		B08E726101614C6B8182A8F4 /* MapReportExport.swift in Sources */ = {isa = PBXBuildFile; fileRef = C08E726101614C6B8182A8F4 /* MapReportExport.swift */; };
 		A1B2C3D4E5F60718293A4B5E /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B5C /* InfoPlist.strings */; };
+		B2C3D4E5F60718293A4B5C6F /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = B2C3D4E5F60718293A4B5C6D /* InfoPlist.strings */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -168,6 +169,7 @@
 		090501FEBA7A432B93BD00AB /* MapSampleReport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapSampleReport.swift; sourceTree = "<group>"; };
 		C08E726101614C6B8182A8F4 /* MapReportExport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapReportExport.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F60718293A4B5D /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
+		B2C3D4E5F60718293A4B5C6E /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -278,6 +280,7 @@
 				2EE462D653E9ED026BF21072 /* RotationDial.swift */,
 				B4B241FAB7374DB0A879A3A8 /* Assets.xcassets */,
 				AE986FABCE46D794A926A66C /* Info.plist */,
+				B2C3D4E5F60718293A4B5C6D /* InfoPlist.strings */,
 				5D6EE3F5D91C4F03F5B44814 /* MotoNav-Bridging-Header.h */,
 				C671E80BBEA3EB1E9311EB12 /* MusicBridge.swift */,
 				88F6F7FEE25CC563EEC49A1F /* CruiseIdleTimer.swift */,
@@ -398,6 +401,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				2BE708CDA17F126F0E27F811 /* Assets.xcassets in Resources */,
+				B2C3D4E5F60718293A4B5C6F /* InfoPlist.strings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -539,6 +543,14 @@
 			isa = PBXVariantGroup;
 			children = (
 				A1B2C3D4E5F60718293A4B5D /* zh-Hans */,
+			);
+			name = InfoPlist.strings;
+			sourceTree = "<group>";
+		};
+		B2C3D4E5F60718293A4B5C6D /* InfoPlist.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				B2C3D4E5F60718293A4B5C6E /* zh-Hans */,
 			);
 			name = InfoPlist.strings;
 			sourceTree = "<group>";
