@@ -70,6 +70,7 @@
 		D9F321092230F1FC8B8B23D7 /* RideMapViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = EEE46421D846391ABEC6699A /* RideMapViews.swift */; };
 		B57B31A65CFD4E0C83913744 /* MapSampleReport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 090501FEBA7A432B93BD00AB; };
 		B08E726101614C6B8182A8F4 /* MapReportExport.swift in Sources */ = {isa = PBXBuildFile; fileRef = C08E726101614C6B8182A8F4 /* MapReportExport.swift */; };
+		A1B2C3D4E5F60718293A4B5E /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B5C /* InfoPlist.strings */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -166,6 +167,7 @@
 		EEE46421D846391ABEC6699A /* RideMapViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RideMapViews.swift; sourceTree = "<group>"; };
 		090501FEBA7A432B93BD00AB /* MapSampleReport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapSampleReport.swift; sourceTree = "<group>"; };
 		C08E726101614C6B8182A8F4 /* MapReportExport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapReportExport.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4B5D /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -220,6 +222,7 @@
 			children = (
 				6560E51B1DBC15500A124007 /* ShareViewController.swift */,
 				94EAEA7E605362A5E2E5F220 /* Info.plist */,
+				A1B2C3D4E5F60718293A4B5C /* InfoPlist.strings */,
 			);
 			path = MotoNavShare;
 			sourceTree = "<group>";
@@ -386,6 +389,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A1B2C3D4E5F60718293A4B5E /* InfoPlist.strings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -529,6 +533,17 @@
 			targetProxy = 57AE93E4E787D1522A9F251E /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
+
+/* Begin PBXVariantGroup section */
+		A1B2C3D4E5F60718293A4B5C /* InfoPlist.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				A1B2C3D4E5F60718293A4B5D /* zh-Hans */,
+			);
+			name = InfoPlist.strings;
+			sourceTree = "<group>";
+		};
+/* End PBXVariantGroup section */
 
 /* Begin XCBuildConfiguration section */
 		17D61A765822194594D92F4C /* Debug */ = {
